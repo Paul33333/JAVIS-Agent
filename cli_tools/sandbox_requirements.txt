@@ -1,0 +1,7 @@
+# Python packages the sandbox CLI tools need — the ONE pinned list.
+# install.sh installs exactly these when the sandbox does not already have
+# them; scripts/build_sandbox_templates.py bakes them into the custom template.
+# Change a pin → rebuild the template (until then install.sh installs it per turn).
+openai==3.39.0          # dra-subagent calls the model API directly
+tavily-python==0.8.5    # dra-search / dra-open-url
+Pillow==12.3.0          # dra-look / sub-agent vision (image encode)

@@ -1,0 +1,30 @@
+-c constraints.txt  # the tested versions; the ranges below are what the code needs
+openai>=2,<3  # 3.x installs and passes the suite, but was never run live
+pydantic>=2.0.0
+fastapi>=0.100.0
+python-multipart>=0.0.18  # /upload takes UploadFile — FastAPI raises at import time without it
+uvicorn>=0.23.0
+python-dotenv>=1.0.0
+e2b>=2.61,<3  # Secret + network rules (egress secret injection) and Sandbox.create
+e2b-code-interpreter~=2.11
+e2b-desktop~=2.7
+tavily-python>=0.3.0
+oss2>=2.18.0
+backoff>=2.2.0
+json-repair>=0.20.0
+requests>=2.31.0
+httpx>=0.27.0  # imported directly by the FastAPI entry (also arrives via openai/e2b)
+markdown>=3.5
+nh3>=0.2.15  # sanitizes share-page HTML (markdown passes raw HTML through)
+aiosqlite>=0.20.0
+pyjwt>=2.8.0
+passlib[bcrypt]>=1.7.4
+bcrypt<4.1
+Pillow>=10.0.0
+# zoneinfo database for scheduled tasks (定时任务) — slim Linux images ship
+# without /usr/share/zoneinfo, and ZoneInfo("Asia/Shanghai") then fails.
+tzdata>=2024.1
+PyYAML>=6.0  # SKILL.md frontmatter (skills.py)
+cryptography>=42  # skill credentials encrypted at rest (skills.py); was only a transitive dep of oss2
+http-ece>=1.2  # Javis Web Push: RFC 8291 payload encryption (javis_push.py); needs only cryptography
+py-vapid>=1.9  # Javis Web Push: the signed VAPID header (RFC 8292)

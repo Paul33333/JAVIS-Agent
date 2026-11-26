@@ -1,0 +1,64 @@
+# Secrets
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+*.pid
+nohup.out
+logs/
+
+# Runtime data: the database, keys, workspaces, uploads (data_layout.py; JAVIS_DATA_DIR)
+data/
+# Where it lived before 2026-11-26: moved into data/ at the next backend start
+javis_vapid.pem
+javis_setup_code
+desktop_profiles/
+preview_images/
+javis_handover/
+QA_DATA/
+IMAGE/
+Downloads/
+uploaded_files/
+project_files/
+workspaces/
+javis_files/
+
+# Frontend env: never put a secret here (whatever Vite inlines is public)
+frontend/.env
+
+# Dependencies
+node_modules/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Claude
+.claude/
+
+# Database (+ SQLite's WAL-mode side files, left beside it while / after the backend runs)
+*.db
+*.db-wal
+*.db-shm
+
+# Virtualenv made by setup.sh
+.venv/
+
+# Template build venv (scripts/build_sandbox_templates.py)
+.venv-templates/

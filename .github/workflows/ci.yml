@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      # Only ruff, at the version requirements-dev.txt pins; rules in ruff.toml.
+      - run: pip install "$(grep -E '^ruff==' requirements-dev.txt)"
+      - run: ruff check --output-format github
+
+  backend:
+    name: backend (python ${{ matrix.python }}, ${{ matrix.profile }})
+    runs-on: ubuntu-latest
+    # A hung test must fail the job, not burn the 6h default runner timeout.
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the floor setup.sh promises (e2b>=2.61 needs it); 3.13 is
+        # what development runs.
+        python: ["3.11", "3.13"]
+        # One codebase, several deployments (config.PROFILES): every test must
+        # hold under each — the openai one also runs sub-agents host-side.
+        profile: ["deepseek", "openai"]
+    env:
+      DRA_MODEL_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+            constraints.txt
+      - run: pip install -r requirements-dev.txt
+      # Same import self-check deploy.sh runs: these two were once missing from
+      # requirements.txt and only failed at backend startup.
+      - run: python -c "import e2b_desktop, multipart"
+      # Tests mock e2b / OpenAI / Tavily / OSS at the boundary — no secrets needed.
+      # -v (not -q) because piped progress chars are block-buffered: a hang then
+      # shows no output at all. faulthandler_timeout dumps every thread's stack
+      # to stderr after 60s in one test, so a hang is diagnosable from the log.
+      - run: python -m pytest -v -o faulthandler_timeout=60
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      # `build` is `tsc -b && vite build`: the type check covers the tests too.
+      - run: npm run build

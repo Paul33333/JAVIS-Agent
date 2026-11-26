@@ -1,0 +1,451 @@
+/* Self-hosted: the UI must not wait for a font CDN that may be out of reach.
+   The ranges leave CJK punctuation (quotes, dashes, ellipsis: U+2010-2027) to
+   the Chinese face, where it belongs in a Chinese sentence. */
+@font-face {
+  font-family: 'Instrument Sans';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./assets/fonts/instrument-sans-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00B6, U+00B8-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('./assets/fonts/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2190-2193, U+2500-257F;
+}
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Colour roles (docs/architecture/design.md) ────────────── */
+/* Ink on paper; the only large colour in the product is the sky band. */
+:root {
+  color-scheme: light;
+  --c-page: 252 252 251;
+  --c-panel: 245 245 244;
+  --c-raised: 255 255 255;
+  --c-wash: 241 241 240;
+  --c-wash2: 231 231 230;
+  --c-line: 232 232 231;
+  --c-line2: 213 213 213;
+  --c-ink: 24 25 28;
+  --c-ink2: 82 86 94;
+  --c-ink3: 108 113 122;
+  --c-ink4: 174 178 185;
+  --c-solid: 24 25 28;
+  --c-solid2: 58 60 66;
+  --c-onsolid: 255 255 255;
+  --c-accent: 36 98 196;
+  --c-accent-wash: 233 241 252;
+  --c-ok: 28 130 84;
+  --c-ok-wash: 230 244 237;
+  --c-warn: 170 98 0;
+  --c-warn-wash: 253 243 222;
+  --c-bad: 196 54 52;
+  --c-bad-wash: 252 236 235;
+  --sky-dim: 0.62;
+}
+:root.dark {
+  color-scheme: dark;
+  --c-page: 20 21 23;
+  --c-panel: 15 16 17;
+  --c-raised: 28 29 32;
+  --c-wash: 31 33 36;
+  --c-wash2: 42 44 48;
+  --c-line: 38 40 44;
+  --c-line2: 60 63 69;
+  --c-ink: 235 236 238;
+  --c-ink2: 170 174 182;
+  --c-ink3: 126 131 140;
+  --c-ink4: 80 84 92;
+  --c-solid: 235 236 238;
+  --c-solid2: 255 255 255;
+  --c-onsolid: 20 21 23;
+  --c-accent: 128 177 245;
+  --c-accent-wash: 24 40 62;
+  --c-ok: 98 194 148;
+  --c-ok-wash: 20 42 32;
+  --c-warn: 234 178 82;
+  --c-warn-wash: 46 36 18;
+  --c-bad: 239 128 122;
+  --c-bad-wash: 52 27 26;
+  --sky-dim: 0.7;
+}
+
+body { word-spacing: 0.06em; }
+/* Code keeps its grid: no extra word space (tables drawn in spaces), no ligatures. */
+code, pre, kbd, samp, .font-mono { word-spacing: 0; font-variant-ligatures: none; }
+.num { font-variant-numeric: tabular-nums; }
+::selection { background: rgb(var(--c-accent) / 0.22); }
+:focus-visible { outline: 2px solid rgb(var(--c-accent) / 0.55); outline-offset: 1px; }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+
+/* ── Parts ─────────────────────────────────────────────────── */
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap transition-colors disabled:opacity-40 disabled:pointer-events-none; }
+  .btn-solid { @apply btn bg-solid text-onsolid hover:bg-solid2; }
+  .btn-line { @apply btn border border-line2 text-ink hover:bg-wash; }
+  .btn-quiet { @apply btn text-ink2 hover:text-ink hover:bg-wash; }
+  .btn-sm { @apply h-7 px-2.5 text-xs; }
+  .icon-btn { @apply relative inline-flex items-center justify-center w-8 h-8 rounded-lg text-ink3 hover:text-ink hover:bg-wash transition-colors disabled:opacity-40 disabled:pointer-events-none flex-shrink-0; }
+  .icon-btn-sm { @apply w-7 h-7; }
+  .field { @apply w-full px-3 py-2 rounded-lg border border-line2 bg-raised text-sm text-ink placeholder:text-ink4 outline-none transition-colors focus:border-ink3; }
+  .seg { @apply inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-wash; }
+  .seg > * { @apply px-2.5 h-7 inline-flex items-center gap-1 rounded-md text-xs text-ink2 hover:text-ink transition-colors whitespace-nowrap; }
+  .seg > [aria-selected='true'], .seg > [aria-pressed='true'] { @apply bg-raised text-ink font-medium; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  :root.dark .seg > [aria-selected='true'], :root.dark .seg > [aria-pressed='true'] { @apply bg-wash2; }
+  .pop { @apply bg-raised border border-line rounded-xl shadow-lg; }
+  .eyebrow { @apply text-xs font-medium text-ink3; }
+  .page-col { @apply w-full max-w-[880px] mx-auto px-5 md:px-8; }
+}
+
+/* ── Content width ─────────────────────────────────────────── */
+/* ChatWidthHandles publishes --chat-content-width on the chat column; the top
+   bar, transcript and composer share this class so they stay aligned when the
+   user drags. The fallback equals the old fixed max-w-3xl (48rem). */
+.chat-column-width {
+  max-width: var(--chat-content-width, 47rem);
+}
+
+/* ── Scrollbar ─────────────────────────────────────────────── */
+.chat-scroll::-webkit-scrollbar,
+.scrollbar-thin::-webkit-scrollbar {
+  width: 5px;
+  height: 5px; /* horizontal scrollbars (e.g. code blocks) */
+}
+.chat-scroll::-webkit-scrollbar-thumb,
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-ink) / 0.16);
+  border-radius: 4px;
+}
+
+/* Controls that sit on the sky band. */
+.on-sky .icon-btn { color: rgb(255 255 255 / 0.82); }
+.on-sky .icon-btn:hover, .on-sky .icon-btn[aria-pressed='true'] { color: #fff; background: rgb(255 255 255 / 0.16); }
+@media (min-width: 768px) {
+  [data-list-collapsed] .chat-header-title { padding-left: 34px; }
+}
+/* The tab bar gives its room to the keyboard. */
+@media (pointer: coarse) {
+  body:has(textarea:focus) .mobile-tabs { display: none; }
+}
+
+/* ── Animations ────────────────────────────────────────────── */
+@keyframes spin-slow {
+  to { transform: rotate(360deg); }
+}
+/* The Javis mark: a light running along the bowl, the amber pulse. */
+@keyframes mark-run { from { stroke-dashoffset: 130; } to { stroke-dashoffset: 0; } }
+@keyframes mark-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.mark-run { stroke-dasharray: 26 104; animation: mark-run 1.6s linear infinite; }
+.mark-pulse { animation: mark-pulse 1.4s ease-in-out infinite; }
+/* Text that is happening right now. */
+@keyframes live-text { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+.live-text {
+  background: linear-gradient(100deg, rgb(var(--c-ink2)) 40%, rgb(var(--c-ink)) 50%, rgb(var(--c-ink2)) 60%) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: live-text 2.4s linear infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes cursor-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+.animate-spin-slow {
+  animation: spin-slow 1.5s linear infinite;
+}
+.animate-pulse-dot {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+.animate-fade-in-up {
+  animation: fade-in-up 0.2s ease-out both;
+}
+.animate-cursor-blink {
+  animation: cursor-blink 1s step-end infinite;
+}
+
+/* A search hit's turn, just scrolled into view. On a pseudo-element, so
+   the message itself is left alone. */
+@keyframes search-flash {
+  0%, 35% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.search-flash { position: relative; }
+.search-flash::after {
+  content: '';
+  position: absolute;
+  inset: -6px -8px;
+  border-radius: 14px;
+  background: rgb(var(--c-accent) / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(var(--c-accent) / 0.25);
+  pointer-events: none;
+  animation: search-flash 1.8s ease-out both;
+}
+
+/* Reduced motion: nothing moves, whatever names the animation (spinners and
+   pulses included). What an entrance ends on is shown at once. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .live-text { color: rgb(var(--c-ink)); background: none; }
+  /* Where the search landed is information: it holds still, then goes. */
+  .search-flash::after { animation: search-flash 1.8s step-end both !important; }
+}
+
+/* ── Floating buttons above the composer ───────────────────────
+   `--composer-inset` = distance from the viewport bottom to the top of the
+   input card; ChatPage keeps it up to date with a ResizeObserver (the card
+   grows as the textarea does). Hard-coded bottom offsets used to put both the
+   turn-outline FAB and the jump-to-results pill on top of the send button.
+   ------------------------------------------------------------ */
+:root {
+  --composer-inset: 176px;
+}
+.above-composer {
+  bottom: calc(var(--composer-inset) + 12px);
+}
+/* Stacked one row higher, to clear the FAB. */
+.above-fab {
+  bottom: calc(var(--composer-inset) + 68px);
+}
+@media (min-width: 1024px) {
+  /* The FAB is hidden at lg, so nothing to stack above. */
+  .above-fab {
+    bottom: calc(var(--composer-inset) + 12px);
+  }
+}
+
+/* ── Details summary — hide default marker ─────────────────── */
+details.dra-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+details.dra-details > summary::-webkit-details-marker {
+  display: none;
+}
+details.dra-details > summary::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 10px;
+  margin-right: 6px;
+  transition: transform 0.2s;
+  color: rgb(var(--c-ink4));
+}
+details.dra-details[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+/* ── Smooth details transition ─────────────────────────────────
+   Fades in only. The previous version animated max-height 0 → 2000px, which
+   clipped (then snapped) any execution trace taller than 2000px — i.e. most
+   real ones.
+   ------------------------------------------------------------ */
+details.dra-details[open] > div {
+  animation: details-open 0.2s ease-out;
+}
+@keyframes details-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── Markdown body — scoped under .md-body ─────────────────────
+   Only element-level typography lives here. Anything a React
+   component styles with Tailwind (code, a, pre, blockquote) is
+   deliberately NOT styled here: a `.md-body x` selector has higher
+   specificity than a single utility class and would silently win.
+   ------------------------------------------------------------ */
+/* 16px / 1.75: ~48 CJK characters per line in the default 770px column
+   (15px gave ~51, on the long side for Chinese prose); the mainstream chat
+   products sit at 16px / 1.6–1.75 too. */
+.md-body {
+  font-size: 16px;
+  line-height: 1.75;
+  color: rgb(var(--c-ink));
+  overflow-wrap: anywhere;
+}
+/* An answer that opens with a heading must not start with a 30px gap, nor
+   end with a trailing margin before the stats / file cards. */
+.md-body > :first-child { margin-top: 0; }
+.md-body > :last-child { margin-bottom: 0; }
+/* All six levels: Preflight strips every heading to body text, and only
+   h1–h3 used to be restored — a `####` rendered as a plain paragraph. */
+.md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
+  margin-top: 1.4em;
+  margin-bottom: 0.5em;
+  font-weight: 620;
+  line-height: 1.4;
+}
+.md-body h1 { font-size: 1.5em; letter-spacing: -0.01em; }
+.md-body h2 { font-size: 1.28em; letter-spacing: -0.005em; }
+.md-body h3 { font-size: 1.1em; }
+.md-body h4, .md-body h5 { font-size: 1em; }
+.md-body h6 { font-size: 0.95em; color: rgb(var(--c-ink2)); }
+.md-body p { margin: 0.85em 0; }
+.md-body ul, .md-body ol { padding-left: 1.5em; margin: 0.6em 0; }
+/* Tailwind's Preflight resets `list-style` to none on every ul/ol, and only
+   the padding was ever restored — so NO list in ANY answer (or markdown
+   preview) had bullets or numbers. Restore them here; nested lists step the
+   marker down like a browser default. */
+.md-body ul { list-style: disc; }
+.md-body ol { list-style: decimal; }
+.md-body ul ul { list-style: circle; }
+.md-body ul ul ul { list-style: square; }
+.md-body li { margin: 0.35em 0; }
+.md-body li::marker { color: rgb(var(--c-ink3)); font-variant-numeric: tabular-nums; }
+.md-body hr { margin: 2em 0; border-color: rgb(var(--c-line)); }
+/* A nested list belongs to its item: keep it close. */
+.md-body li > ul, .md-body li > ol { margin: 0.2em 0; }
+/* Tables sit in TableWrapper (MarkdownContent), which owns the rounded outer
+   border and the horizontal scroll — so the cells draw inner lines only (the
+   outer ones doubled the wrapper's), and a min-width makes a wide table
+   scroll on a phone instead of wrapping every column one character a line. */
+.md-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.8em 0;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.md-body th, .md-body td {
+  border-bottom: 1px solid rgb(var(--c-line));
+  padding: 8px 14px 8px 0;
+  min-width: 6em;
+  text-align: left;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+.md-body th { font-weight: 560; color: rgb(var(--c-ink2)); border-bottom-color: rgb(var(--c-line2)); white-space: nowrap; }
+.md-body tbody tr:last-child > * { border-bottom: 0; }
+
+/* ── Syntax highlighting (highlight.js) ───────────────────────
+   Hand-rolled from the GitHub light/dark themes so the palette can
+   switch on `.dark` and so no vendor rule forces a background or
+   padding onto the code element (the shipped github.css sets
+   `background:#fff` + `pre code.hljs{padding:1em}`, which fought the
+   container styling). Container padding/background stay with the
+   components.
+   ------------------------------------------------------------ */
+:root {
+  --hl-text: #24292e;
+  --hl-keyword: #d73a49;
+  --hl-entity: #6f42c1;
+  --hl-constant: #005cc5;
+  --hl-string: #032f62;
+  --hl-variable: #e36209;
+  --hl-comment: #6a737d;
+  --hl-tag: #22863a;
+  --hl-bullet: #735c0f;
+  --hl-addition-text: #22863a;
+  --hl-addition-bg: #f0fff4;
+  --hl-deletion-text: #b31d28;
+  --hl-deletion-bg: #ffeef0;
+}
+:root.dark {
+  --hl-text: #c9d1d9;
+  --hl-keyword: #ff7b72;
+  --hl-entity: #d2a8ff;
+  --hl-constant: #79c0ff;
+  --hl-string: #a5d6ff;
+  --hl-variable: #ffa657;
+  --hl-comment: #8b949e;
+  --hl-tag: #7ee787;
+  --hl-bullet: #f2cc60;
+  --hl-addition-text: #aff5b4;
+  --hl-addition-bg: #033a16;
+  --hl-deletion-text: #ffdcd7;
+  --hl-deletion-bg: #67060c;
+}
+
+.hljs {
+  color: var(--hl-text);
+  background: transparent;
+}
+.hljs-doctag,
+.hljs-keyword,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-variable.language_ { color: var(--hl-keyword); }
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_ { color: var(--hl-entity); }
+.hljs-attr,
+.hljs-attribute,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-variable,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id { color: var(--hl-constant); }
+.hljs-regexp,
+.hljs-string,
+.hljs-meta .hljs-string { color: var(--hl-string); }
+.hljs-built_in,
+.hljs-symbol { color: var(--hl-variable); }
+.hljs-comment,
+.hljs-code,
+.hljs-formula { color: var(--hl-comment); }
+.hljs-name,
+.hljs-quote,
+.hljs-selector-tag,
+.hljs-selector-pseudo { color: var(--hl-tag); }
+.hljs-subst { color: var(--hl-text); }
+.hljs-section { color: var(--hl-constant); font-weight: bold; }
+.hljs-bullet { color: var(--hl-bullet); }
+.hljs-emphasis { color: var(--hl-text); font-style: italic; }
+.hljs-strong { color: var(--hl-text); font-weight: bold; }
+.hljs-addition { color: var(--hl-addition-text); background-color: var(--hl-addition-bg); }
+.hljs-deletion { color: var(--hl-deletion-text); background-color: var(--hl-deletion-bg); }
+
+/* ── KaTeX ─────────────────────────────────────────────────── */
+.md-body .katex { color: inherit; }
+
+/* ── Touch hit areas ───────────────────────────────────────── */
+/* On a touch screen a small control's hit area grows to at least 44×44px
+   (Apple's minimum), its look does not. Measured on phones (2026-11-12):
+   the top bar's icons were 28px, a message's copy / edit 26×18, file-card
+   actions 28px, switches 36×20. The element must be positioned (`relative`,
+   or absolute) and not use ::after itself. Not for inline text links: a
+   44px box around a word would swallow taps on the lines above and below. */
+@media (pointer: coarse) {
+  .hit::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+}

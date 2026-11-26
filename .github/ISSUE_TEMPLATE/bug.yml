@@ -1,0 +1,39 @@
+name: 问题 / Bug
+description: 哪里不对 / Something is wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        安全问题请不要发在这里，见 SECURITY.md。日志和截图请先去掉密钥和个人信息。
+        Not for security problems (see SECURITY.md). Remove keys and personal data from logs and screenshots.
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么，本来应该怎样 / What happened, and what should have
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现 / Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本（git commit）/ Version
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: 环境 / Environment
+      placeholder: macOS 26 · Python 3.13 · Node 24 · DRA_SANDBOX_BACKEND=docker · DRA_MODEL_PROFILE=openai
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志（logs/backend.log、浏览器控制台）/ Logs
+      render: text

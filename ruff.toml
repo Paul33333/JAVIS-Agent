@@ -1,0 +1,23 @@
+# The lint gate CI runs (.github/workflows/ci.yml, `ruff check`): pyflakes
+# rules — a name that does not exist, an import or a variable nothing uses, a
+# redefinition — and import order (isort's sections: standard library, third
+# party, this repository; `ruff check --fix` sorts them). Other style is not
+# checked. 0f87dbd fixed an undefined name that only a manual pyflakes run had
+# found.
+#
+# A test that takes a fixture imported from another test file marks the
+# parameter `# noqa: F811` (pyflakes reads it as a redefinition); a real
+# duplicate elsewhere still fails.
+target-version = "py311"
+# Only isort reads it (no line-length rule is selected): where it wraps a long import.
+line-length = 120
+
+[lint]
+select = ["F", "I"]
+
+[lint.isort]
+combine-as-imports = true
+# The backend's packages (server.py's imports), named so the sections do not
+# depend on the directory ruff runs from.
+known-first-party = ["server", "core", "shared", "agent", "sandbox", "desktop", "javis", "features",
+                     "routers", "cli_tools", "scripts"]

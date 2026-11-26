@@ -1,0 +1,46 @@
+# Javis 后端 — systemd 服务单元
+#
+# 作用：开机自启 + 进程崩了自动拉起 + 一条 systemctl 命令重启，不再靠手工 nohup。
+#       装上之后 bash deploy.sh 会自动改走 systemctl（没装就还是原来的 nohup 方式）。
+#
+# 安装（服务器上以 root 执行）：
+#   sudo cp javis.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now javis
+#
+# 常用：
+#   systemctl status javis
+#   systemctl restart javis
+#   journalctl -u javis -f              # 跟日志
+#   journalctl -u javis --since "10 min ago"
+#
+# ⚠️ 装之前改成你自己的：User、WorkingDirectory（仓库路径）、ExecStart（解释器，setup.sh 默认建在 .venv）。
+#    别用 root 跑：建一个普通用户，仓库目录归它所有。
+#
+# 说明：
+#   - 只监听 127.0.0.1:6333，公网入口由 nginx 负责（想直接暴露改 ExecStart 前的
+#     Environment=BIND_HOST=0.0.0.0，但那样等于绕过 HTTPS，别这么干）
+#   - 重启/停止会中断正在跑的研究（同现在手工 kill 的效果）；TimeoutStopSec 到点
+#     systemd 会 SIGKILL，避免 SSE 长连接把关闭拖住
+
+[Unit]
+Description=Javis backend (FastAPI on 127.0.0.1:6333)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=javis
+WorkingDirectory=/opt/javis
+Environment=BIND_PORT=6333
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/javis/.venv/bin/python server.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+# 日志进 journald（自动轮转，不会撑爆磁盘）：journalctl -u javis -f
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

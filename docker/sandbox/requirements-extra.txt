@@ -1,0 +1,21 @@
+# What the agent commonly reaches for, preinstalled so a turn does not start
+# with `pip install`. Not pinned: the image is built once per machine; edit
+# freely and rebuild (scripts/build_docker_sandbox.sh). The tools' own pinned
+# deps are cli_tools/sandbox_requirements.txt.
+numpy
+pandas
+scipy
+matplotlib
+seaborn
+openpyxl
+xlrd
+requests
+httpx
+beautifulsoup4
+lxml
+python-docx
+python-pptx
+pypdf
+pdfplumber
+reportlab
+markdown

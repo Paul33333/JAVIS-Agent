@@ -1,0 +1,113 @@
+# Javis Nginx Configuration
+#
+# 部署步骤：
+#   1. cp nginx.conf.example /etc/nginx/conf.d/javis.conf
+#   2. 确认证书路径、静态文件 root、后端地址正确
+#   3. sudo nginx -t && sudo nginx -s reload
+#
+# 架构：
+#   /api/*       → Nginx 直接代理到 FastAPI 后端 (127.0.0.1:6333)，去掉 /api 前缀
+#   其他请求      → frontend build 产物静态文件（生产推荐）；开发/调试可切换为 Vite dev server (:7333)
+#
+# 安全提醒：无论哪种方案，安全组都不要对公网开放 7333
+#   （dev server 默认只监听 127.0.0.1；设了 JAVIS_FRONTEND_HOST=0.0.0.0 时，它的 /api 代理
+#   同样生效，放行即等于绕过 HTTPS 直连前端和后端 API）
+#   方案 A 不需要 dev server，用 `bash start.sh --backend` 只起后端
+
+server {
+    listen 443 ssl http2;
+    server_name javis.example.com;
+
+    ssl_certificate     /etc/nginx/ssl/javis.example.com.pem;
+    ssl_certificate_key /etc/nginx/ssl/javis.example.com.key;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+
+    client_max_body_size 100M;
+
+    # 压缩 JS/CSS/JSON：前端主包约 1MB → ~350KB（HTML 默认就压缩，不用列）
+    # 故意不列 text/event-stream：研究过程的 SSE 流要逐字实时推送，不能被压缩缓冲
+    gzip on;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+    gzip_min_length 1024;
+
+    # ── API 反向代理（关键修复）─────────────────────────────────────────
+    # /api/auth/register → http://127.0.0.1:6333/auth/register
+    # /api/conversations  → http://127.0.0.1:6333/conversations
+    # /api/DeepResearchAgent → http://127.0.0.1:6333/DeepResearchAgent (SSE)
+    #
+    # 匹配规则：Nginx 的前缀 location 按「最长匹配」选择，与书写顺序无关，
+    # 所以 /api/* 总是命中这里而不是 location /（放在前面只是便于阅读）
+    #
+    # Vite 开发模式下等价行为（vite.config.ts）：
+    #   proxy: { '/api': { target: 'http://127.0.0.1:6333', rewrite: path => path.replace(/^\/api/, '') } }
+    # ────────────────────────────────────────────────────────────────────
+    location /api/ {
+        # 去掉 /api 前缀后转发到后端
+        # 末尾的 / 很关键：/api/xxx → /xxx （去掉 /api/）
+        proxy_pass http://127.0.0.1:6333/;
+        proxy_http_version 1.1;
+
+        # 请求头透传
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # SSE 流式支持（/api/DeepResearchAgent 可能需要保持连接数分钟）
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1800s;   # 30 分钟（长 sub-agent 执行）
+        proxy_send_timeout 1800s;
+    }
+
+    # ── 前端 ────────────────────────────────────────────────────────────
+    # 方案 A（生产推荐）：直接服务编译后的静态文件，更稳定、无需 Node 进程常驻
+    #   `bash deploy.sh` 构建并发布到 WEB_ROOT（默认 /var/www/javis），root 必须与之一致。
+    #   勿指向 /root 下仓库里的 frontend/dist：nginx 以 www-data 运行，进不了 /root，
+    #   页面 403、/assets 404（下面三个 location 都会读这个目录）。
+    #   root 写在 server 层，三个 location 共用 —— 各写一份时只改了其中一个就会出错。
+    # ────────────────────────────────────────────────────────────────────
+    root /var/www/javis;
+
+    location / {
+        index index.html;
+        try_files $uri $uri/ /index.html;   # SPA 回退，/chat/:id 等路由刷新不 404
+    }
+
+    # 缓存策略（两条缺一不可）：
+    # index.html 没有 Cache-Control 时，浏览器按 Last-Modified 启发式缓存（距上次修改时长的 10%，
+    # 上一版若是几天前发的就能缓存几个小时），部署后继续拿旧 index.html → 加载旧 JS，新版本"没生效"。
+    # 所以 index.html 必须每次回源校验；带内容哈希的 /assets/* 才可以永久缓存。
+    # SPA 回退（try_files → /index.html）内部跳转后也会命中这里，所以 /chat/:id 同样带 no-cache。
+    location = /index.html {
+        add_header Cache-Control "no-cache" always;
+    }
+    location /assets/ {
+        # 缺失的资源必须 404，绝不能回退成 index.html —— 否则一份 HTML 会被当成 JS 永久缓存
+        try_files $uri =404;
+        # 不加 always：404 不能带一年的缓存头（部署中途被请求到的缺失文件会被浏览器长期记住）
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
+    # 方案 B：代理到 Vite dev server（开发/调试用；与方案 A 二选一，只能保留一个生效的 location /）
+    # 注意：安全组请勿对公网开放 dev server 的端口
+    # location / {
+    #     proxy_pass http://127.0.0.1:7333;
+    #     proxy_http_version 1.1;
+    #     proxy_buffering off;
+    #     proxy_read_timeout 1800s;
+    #     proxy_set_header Connection "";
+    #     proxy_set_header Host $host;
+    #     proxy_set_header X-Real-IP $remote_addr;
+    #     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    #     proxy_set_header X-Forwarded-Proto $scheme;
+    # }
+}
+
+server {
+    listen 80;
+    server_name javis.example.com;
+    return 301 https://$host$request_uri;
+}

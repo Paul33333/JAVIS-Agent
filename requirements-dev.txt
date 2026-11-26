@@ -1,0 +1,12 @@
+# Test-only dependencies — the app itself does not need these.
+#   pip install -r requirements.txt -r requirements-dev.txt
+#   pytest
+-r requirements.txt
+
+pytest>=8.0.0
+pytest-asyncio>=0.24.0
+# tests/conftest.py sets PYTHON_DOTENV_DISABLED so a developer's real .env
+# never leaks into a test run — that switch exists from 1.2.0 on.
+python-dotenv>=1.2.0
+# The lint gate (ruff.toml); pinned so a new ruff release never fails CI by itself.
+ruff==0.15.20

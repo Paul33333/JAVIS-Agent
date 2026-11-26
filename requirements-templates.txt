@@ -1,0 +1,4 @@
+# Only for scripts/build_sandbox_templates.py — run it from its own venv.
+# Template builds need e2b >= 2.3; the backend itself stays on requirements.txt.
+e2b>=2.3,<3
+python-dotenv

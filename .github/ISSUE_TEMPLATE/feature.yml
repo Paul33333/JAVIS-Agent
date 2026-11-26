@@ -1,0 +1,15 @@
+name: 建议 / Idea
+description: 想让它多做点什么 / Something it should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 遇到了什么情况 / The situation
+      description: 说说你在做什么、卡在哪，而不只是想要的按钮。/ What you were doing and where it got stuck.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 你希望怎样 / What you would like

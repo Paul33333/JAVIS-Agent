@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Javis</title>
+    <!-- Javis favicon, idle (JavisMark faviconSvg('idle'); the app swaps it as Javis's state changes) — keep in sync with src/components/javis/JavisMark.tsx -->
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='28' fill='%2317181b'/%3E%3Cg transform='translate(60 60) scale(.74) translate(-58 -60)'%3E%3Cpath d='M88 54V70A30 30 0 0 1 28 70' stroke='%23f4f4f2' stroke-width='18' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='88' cy='22' r='16' fill='%237fb2f7'/%3E%3C/g%3E%3C/svg%3E" />
+    <!-- Installable as an app (javis.md §P3.23): Web Push notifications then come from Javis, and iOS needs it for push at all -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#141517" />
+    <script>
+      // Applies the theme before first paint so a dark-mode reload never flashes
+      // the light UI. Must stay in sync with src/store/themeStore.ts.
+      (function () {
+        try {
+          var stored = localStorage.getItem('dra-theme') || 'system';
+          var dark = stored === 'dark' || (stored === 'system' &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+        } catch (e) { /* private mode — stay light */ }
+      })();
+    </script>
+  </head>
+  <body class="bg-page text-ink antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
