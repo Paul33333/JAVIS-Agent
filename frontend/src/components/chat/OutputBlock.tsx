@@ -3,7 +3,7 @@
  * view: one stdout / stderr section (long content starts truncated, with
  * 展开全部 / 跳到末尾) and the small copy button.
  */
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, type Ref } from 'react';
 import { copyToClipboard } from '../../types';
 import { ArrowDownToLineIcon } from '../icons';
 
@@ -52,6 +52,32 @@ export function CopyButton({ text, light }: { text: string; light?: boolean }) {
         <span className="flex items-center gap-1">{COPY_ICON}复制</span>
       )}
     </button>
+  );
+}
+
+/**
+ * The command box of a tool step, shared by the tool detail panel and the
+ * sub-agent step view so the two cannot drift apart again: the redesign
+ * converted the sub-agent copy on its own and left it ink on the solid role
+ * (which is ink itself) — its command was invisible in both themes.
+ */
+export function CommandBlock({ command, maxClass, preRef, empty = '' }: {
+  command: string; maxClass: string; preRef?: Ref<HTMLPreElement>; empty?: string;
+}) {
+  return (
+    <div className="flex-shrink-0 rounded-xl overflow-hidden bg-wash" data-command-block>
+      <div className="flex items-center justify-between pl-3.5 pr-1.5 pt-1.5">
+        <span className="text-xs text-ink3">命令</span>
+        <CopyButton text={command} light />
+      </div>
+      <pre
+        ref={preRef}
+        className={`m-0 px-3.5 pt-1 pb-3 overflow-y-auto scrollbar-thin text-xs leading-relaxed font-mono text-ink whitespace-pre-wrap break-words ${maxClass}`}
+      >
+        <span className="text-ink4 select-none">$ </span>
+        {command || empty}
+      </pre>
+    </div>
   );
 }
 

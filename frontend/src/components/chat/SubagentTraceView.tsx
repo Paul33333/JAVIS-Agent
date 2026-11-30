@@ -25,7 +25,7 @@ import type { TraceState } from '../../store/chat/traceSlice';
 import type { SubagentFocus } from '../../store/chat/uiSlice';
 import { } from '../../utils/command';
 import { useAutoScroll } from '../../hooks/useAutoScroll';
-import { CopyButton, OutputBlock } from './OutputBlock';
+import { CommandBlock, CopyButton, OutputBlock } from './OutputBlock';
 import MarkdownContent from '../markdown/MarkdownContent';
 import { fmtDuration } from './ToolCallBlock';
 import { TOOL_ICONS, LoaderIcon, ChevronRightIcon, ChevronLeftIcon, BotIcon } from '../icons';
@@ -447,16 +447,7 @@ function StepDetail({ step, live, now, maximized, onPrev, onNext, model, onEnter
           </button>
         </span>
       </div>
-      <div className="flex-shrink-0 rounded-lg overflow-hidden border border-line bg-solid">
-        <div className="flex items-center justify-between pl-3 pr-1.5 py-1.5 bg-solid border-b border-line">
-          <span className="text-xs text-ink3 uppercase tracking-wider font-semibold">命令</span>
-          <CopyButton text={step.command || ''} light />
-        </div>
-        <pre className={`m-0 px-3 py-2.5 overflow-y-auto text-xs leading-relaxed font-mono text-ink whitespace-pre-wrap break-words
-                         ${maximized ? 'max-h-[40vh]' : 'max-h-[200px]'}`}>
-          <span className="text-ok select-none">$ </span>{step.command || '（命令未记录）'}
-        </pre>
-      </div>
+      <CommandBlock command={step.command || ''} empty="（命令未记录）" maxClass={maximized ? 'max-h-[40vh]' : 'max-h-[200px]'} />
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
         {step.children.map(cid => (
           <ChildAgentRow key={cid} agent={model.agents[cid]} now={now} onOpen={() => onEnterChild(cid)} />

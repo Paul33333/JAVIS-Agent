@@ -18,7 +18,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../../store/chatStore';
 import type { Message } from '../../types';
-import { CopyButton, OutputBlock } from '../chat/OutputBlock';
+import { CommandBlock, OutputBlock } from '../chat/OutputBlock';
 import { classifyCommand, toolLabelParts, TOOL_TYPE_CONFIG } from '../../utils/command';
 import { parseToolResponse } from '../../utils/toolResponse';
 import { useResizablePanel, ResizeHandle } from '../../hooks/useResizablePanel';
@@ -355,20 +355,7 @@ export default function ToolDetailPanel() {
       ) : (
       <div className="flex-1 min-h-0 flex flex-col gap-3 p-3">
         {/* Command — terminal style */}
-        <div className="flex-shrink-0 rounded-xl overflow-hidden bg-wash">
-          <div className="flex items-center justify-between pl-3.5 pr-1.5 pt-1.5">
-            <span className="text-xs text-ink3">命令</span>
-            <CopyButton text={command} light />
-          </div>
-          <pre
-            ref={cmdRef}
-            className={`m-0 px-3.5 pt-1 pb-3 overflow-y-auto scrollbar-thin text-xs leading-relaxed font-mono text-ink whitespace-pre-wrap break-words
-                        ${maximized ? 'max-h-[45vh]' : 'max-h-[240px]'}`}
-          >
-            <span className="text-ink4 select-none">$ </span>
-            {command}
-          </pre>
-        </div>
+        <CommandBlock command={command} preRef={cmdRef} maxClass={maximized ? 'max-h-[45vh]' : 'max-h-[240px]'} />
 
         {/* Output — parsed stdout/stderr, one scroll container */}
         <div ref={outRef} className="flex-1 min-h-0 overflow-y-auto">

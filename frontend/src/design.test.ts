@@ -51,6 +51,24 @@ describe('design roles', () => {
     expect(bad).toEqual([]);
   });
 
+  // `solid` is ink itself, so ink text on it vanishes: the sub-agent step's
+  // command box (bg-solid, text-ink) was invisible in both themes for a week
+  // after the redesign. Whatever sets `bg-solid` says its text is `onsolid`,
+  // on the same line; only the switch track has no text.
+  it('bg-solid always comes with text-onsolid', () => {
+    const NO_TEXT = new Set(['Switch.tsx']);
+    const bad: string[] = [];
+    for (const [file, text] of Object.entries(sources)) {
+      if (NO_TEXT.has(file.split('/').pop()!)) continue;
+      text.split('\n').forEach((line, i) => {
+        if (/(?<![\w:-])bg-solid(?![\w-])/.test(line) && !/(?<![\w:-])text-onsolid\b/.test(line)) {
+          bad.push(`${file}:${i + 1} ${line.trim().slice(0, 100)}`);
+        }
+      });
+    }
+    expect(bad).toEqual([]);
+  });
+
   it('type and radius keep to their scales', () => {
     const sizes = new Set([10, 11, 13, 14, 15, 22, 26, 32, 88]);
     expect(find(/text-\[[\d.]+px\]/g, hit => sizes.has(Number(hit.slice(6, -3))))).toEqual([]);
