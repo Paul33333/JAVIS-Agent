@@ -334,6 +334,7 @@ async def launch_turn(owner: str, conv: Dict[str, Any], events: List[Dict[str, A
     # Lazy: the routers import this module (prompt info for web turns).
     from agent.vision import detect_vision_uploads
     from features import mcp_connectors as mcp_mod, memory as memory_mod, skills as skills_mod
+    from routers.common import _server_history
     from routers.research import (
         _desktop_restore_key,
         _desktop_snapshot_callback,
@@ -344,14 +345,13 @@ async def launch_turn(owner: str, conv: Dict[str, Any], events: List[Dict[str, A
         _turn_context_for,
         _workspace_refresher,
     )
-    from routers.tasks import _server_history
 
     conv_id = conv["id"]
     text, source, uploads = render_batch(events)
     uploads = [n for n in uploads if os.path.isfile(os.path.join(config.upload_file_path, n))]
     # The whole main line: cap_history's window is anchored on absolute
     # positions, like the browser's full history on a typed turn.
-    rows = await db.get_messages(conv_id)
+    rows = await db.get_history_rows(conv_id)
     history, prior_files = _server_history(rows)
     history = cap_history(history)
     restore_key, workspace_manifest, restore_overlay = await _restore_state(conv)
@@ -680,7 +680,7 @@ async def tool_call(conversation_id: Optional[str], marker: Dict[str, Any],
         return code, text
     if tool == "task":
         from javis import javis_tasks
-        return await javis_tasks.tool(owner, conversation_id, marker)
+        return await javis_tasks.tool(owner, conversation_id, marker, turn_state)
     return 2, f"unknown tool {tool!r}"
 
 

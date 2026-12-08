@@ -64,12 +64,25 @@ export function taskFileConversation(
 }
 
 const OUTPUTS_TASKS = 50;
+/** The newest tasks listed; a result not opened yet is listed too, up to
+    `OUTPUTS_SHOWN_MAX` rows in all. The rest is on the 后台 page. */
+const OUTPUTS_SHOWN = 3;
+const OUTPUTS_SHOWN_MAX = 6;
 
-/** The main line's workspace panel, top: every task's result files, read
-    from the task's own workspace — always the current original (javis.md
-    §P3.19). The main line's own `tasks/` (reading copies) is left out of the
-    tree below. Re-read when the store's task list changes (a task ended or
-    was sent more work). */
+/** The tasks the panel lists: the newest few and those with a result not
+    opened yet, newest first. A list of every task once stood above the main
+    line's own files and grew with each task (40 rows after three weeks). */
+export function outputsShown(tasks: JavisTask[]): JavisTask[] {
+  return tasks.filter((t, i) => i < OUTPUTS_SHOWN || !t.seen).slice(0, OUTPUTS_SHOWN_MAX);
+}
+
+/** The main line's workspace panel, top: the latest tasks' result files,
+    read from the task's own workspace — always the current original
+    (javis.md §P3.19). Folded to one line per task, the rest one click away on
+    the 后台 page, so the main line's own files below stay in view. The main
+    line's own `tasks/` (reading copies) is left out of the tree below.
+    Re-read when the store's task list changes (a task ended or was sent more
+    work). */
 export function JavisTaskOutputs() {
   const stripTasks = useJavisStore(s => s.tasks);
   const [tasks, setTasks] = useState<JavisTask[] | null>(null);
@@ -82,6 +95,8 @@ export function JavisTaskOutputs() {
     return () => { alive = false; };
   }, [stripTasks]);
   if (!tasks?.length) return null;
+  const shown = outputsShown(tasks);
+  const more = tasks.length - shown.length;
   const toggle = (id: string) => setOpen(prev => {
     const next = new Set(prev);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -89,11 +104,17 @@ export function JavisTaskOutputs() {
   });
   return (
     <div className="mb-2 pb-2 border-b border-line" data-testid="javis-task-outputs">
-      <div className="px-2 pt-1 pb-1.5 text-xs font-medium text-ink3">
-        任务成果 · 任务里的原件
+      <div className="flex items-baseline gap-2 px-2 pt-1 pb-1.5 text-xs">
+        <span className="font-medium text-ink3">任务成果 · 任务里的原件</span>
+        {more > 0 && (
+          <Link to="/javis" title="后台的任务页列出每个任务和它的成果"
+                className="ml-auto flex items-center gap-0.5 text-ink3 hover:text-accent">
+            全部在后台<ArrowRightIcon className="w-3 h-3" />
+          </Link>
+        )}
       </div>
-      {tasks.map((t, i) => {
-        const expanded = open.has(t.id) !== (i < 3);       // the newest three start open
+      {shown.map(t => {
+        const expanded = open.has(t.id);
         return (
           <div key={t.id}>
             <div className="group flex items-center gap-1 px-2 py-1 rounded-md hover:bg-wash">
@@ -101,6 +122,7 @@ export function JavisTaskOutputs() {
                       className="flex-1 min-w-0 flex items-center gap-1.5 text-left text-[13px] text-ink">
                 <ChevronRightIcon className={`w-3 h-3 flex-shrink-0 text-ink3 transition-transform ${expanded ? 'rotate-90' : ''}`} />
                 <span className="truncate">{t.title}</span>
+                {!t.seen && t.status === 'done' && <span className="flex-shrink-0 text-xs font-medium text-ok" title="还没打开看过">新结果</span>}
                 <span className="flex-shrink-0 text-xs text-ink3">{t.files.length}</span>
               </button>
               <Link to={`/chat/${t.conversation_id}`} title="打开任务对话"

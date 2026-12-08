@@ -23,7 +23,7 @@ import { PanelRightIcon } from '../components/icons';
 import { useDeskLive } from '../store/deskStore';
 import { useMainlineForLayout } from '../store/javisStore';
 import { useProjectStore } from '../store/projectStore';
-import { buildHistory, useChatStore } from '../store/chatStore';
+import { useChatStore } from '../store/chatStore';
 
 const DESK_KEY = 'javis-desk';
 
@@ -37,8 +37,15 @@ function useJumpToTurn(id: string | undefined) {
   const jumpTurn = (location.state as { jumpTurn?: number } | null)?.jumpTurn;
   useEffect(() => {
     if (jumpTurn == null || !id || currentConversationId !== id || messageCount === 0) return;
+    // A turn before the loaded ones is loaded first (this effect runs again
+    // once it is: the message count changes).
+    const { olderTurns, loadThrough } = useChatStore.getState();
+    if (jumpTurn < olderTurns.length) {
+      void loadThrough(olderTurns[jumpTurn].dbId);
+      return;
+    }
     const users = useChatStore.getState().messages.filter(m => m.role === 'user');
-    const target = users[Math.min(jumpTurn, users.length - 1)];
+    const target = users[Math.min(jumpTurn - olderTurns.length, users.length - 1)];
     // After ChatView's own scroll-to-bottom on load.
     const t = setTimeout(() => {
       const el = target && document.getElementById(`turn-${target.id}`);
@@ -181,11 +188,9 @@ export default function ChatPage() {
     const edit = st.composerEdit;
     if (edit) st.endEdit();
     if (edit?.replace && st.replaceLastTurn(content, selectedModel, edit)) return;
-    // Failed turns are skipped (see buildHistory).
-    const history = buildHistory(st.messages);
 
     addUserMessage(content);
-    startStream(content, history, selectedModel);
+    startStream(content, selectedModel);
   }, [selectedModel, addUserMessage, startStream]);
 
 

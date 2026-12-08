@@ -2,10 +2,11 @@
 import type { StateCreator } from 'zustand';
 import type { ChatState } from './types';
 import type { Conversation, ConversationBatchAction, ConversationBatchResult, Message, Segment, WorkspaceManifest } from '../../types';
-import { parseSkillNames, parseTokenUsage } from '../../types';
 import { composerFor, composerKey, draftKey, removeDraft, saveDraftNow } from './composerDrafts';
-import { parseContentIntoInitialSegments } from './messageUtils';
-import { parseServerTime } from '../../utils/messageTime';
+import {
+  PAGE_MAX_TURNS, PAGE_TURNS, lastDbId, mergeResultFiles, mergeTail, rowToMessage, rowToOlderTurn,
+} from './conversationPage';
+import type { OlderTurn } from './conversationPage';
 import { TURN_CLEARED, apiHeaders, chatStoreApi, generateId, handleAuthFailure, releaseTakeoverOnLeave } from './shared';
 
 /** Conversation-list requests issued / the newest one applied (see
@@ -19,6 +20,30 @@ let conversationLoad: Promise<void> | null = null;
 export function pendingConversationLoad(): Promise<void> | null {
   return conversationLoad;
 }
+
+/** The conversation's workspace tree, from its snapshot manifest (set by
+    the backend at the end of each successful turn); null when it has none. */
+function manifestOf(conversation: Record<string, unknown> | undefined): WorkspaceManifest | null {
+  try {
+    const raw = conversation?.snapshot_manifest;
+    const m = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (m && m.files && Object.keys(m.files).length > 0) return m as WorkspaceManifest;
+  } catch { /* malformed manifest — panel just shows empty */ }
+  return null;
+}
+
+/** The answer of a turn still running server-side, before its replay. */
+function runPlaceholder(): Message {
+  return {
+    id: generateId(), role: 'assistant', content: '', segments: [],
+    filesUrl: {}, picsUrl: [], isStreaming: true,
+  };
+}
+
+/** A step back in progress (one at a time; a jump waits for it). */
+let olderLoad: Promise<boolean> | null = null;
+/** Processes being fetched, by message id. */
+const processLoads = new Map<string, Promise<boolean>>();
 
 export interface ConversationsSlice {
   conversations: Conversation[];
@@ -40,6 +65,22 @@ export interface ConversationsSlice {
   /** `force` reloads even when `id` is already current — a scheduled run
       changed the conversation underneath the page. */
   switchConversation: (id: string, opts?: { force?: boolean }) => Promise<void>;
+  /** The questions before the loaded turns, oldest first (empty: the page
+      holds the whole conversation). store/chat/conversationPage.ts. */
+  olderTurns: OlderTurn[];
+  loadingOlder: boolean;
+  /** Load `turns` more turns before the loaded ones. False when nothing
+      was added (none left, a failure, the page moved on). */
+  loadOlder: (turns?: number) => Promise<boolean>;
+  /** Load back to the turn whose question is row `dbId` (an outline jump,
+      a search hit). True once it is loaded. */
+  loadThrough: (dbId: number) => Promise<boolean>;
+  /** Fetch the whole process of a settled turn loaded without it. */
+  loadProcess: (messageId: string) => Promise<boolean>;
+  /** Bring the open conversation up to date with the server without
+      reloading it: a run started or ended there (an event turn, a scheduled
+      run, another tab). Appends the new rows and re-attaches to a live run. */
+  refreshConversation: (id: string) => Promise<void>;
   deleteConversation: (id: string) => Promise<void>;
   /** Archive / restore / move / delete several conversations (sidebar
       multi-select, drag & drop). Archive, restore and move apply
@@ -59,6 +100,31 @@ export interface ConversationsSlice {
   markSeen: (id: string) => void;
 }
 
+/** refreshConversation's step: the rows after `anchor` appended. True when
+    the page must reload instead (its newest row is gone: a turn edited
+    away in another tab). */
+async function applyRefresh(get: () => ChatState, set: (p: Partial<ChatState>) => void,
+                          id: string, anchor: number): Promise<boolean> {
+  const res = await fetch(`/api/conversations/${id}?after=${anchor}&light=1`, { headers: apiHeaders() });
+  if (handleAuthFailure(res)) return false;
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  // The page moved on meanwhile: another conversation, a turn it now
+  // follows itself, or a refresh that landed first.
+  const now = get();
+  if (now.currentConversationId !== id || now.isStreaming || now.isRecovering
+      || lastDbId(now.messages) !== anchor) return false;
+  if (data.anchor_missing) return true;
+  const rows: Message[] = (data.messages || []).map(rowToMessage);
+  const msgs = mergeTail(now.messages, anchor, rows);
+  const running = data.running === true;
+  if (running) msgs.push(runPlaceholder());
+  const detail = now.toolDetail && msgs.some(m => m.id === now.toolDetail!.messageId) ? {} : { toolDetail: null };
+  set({ messages: msgs, files: mergeResultFiles(now.files, rows), workspace: manifestOf(data.conversation), ...detail });
+  if (running) get().resumeRun(id, 0);
+  return false;
+}
+
 export const createConversationsSlice: StateCreator<ChatState, [], [], ConversationsSlice> = (set, get) => ({
   conversations: [],
   currentConversationId: null,
@@ -66,6 +132,8 @@ export const createConversationsSlice: StateCreator<ChatState, [], [], Conversat
   draftProjectId: null,
   adoptedDraftId: null,
   removedConversationId: null,
+  olderTurns: [],
+  loadingOlder: false,
 
   fetchConversations: async () => {
     const seq = ++listRequested;
@@ -115,86 +183,29 @@ export const createConversationsSlice: StateCreator<ChatState, [], [], Conversat
       releaseTakeoverOnLeave(get().currentConversationId, get().desktopControlUrl);
 
       set({
-        messages: [], currentConversationId: id, lastSentFileNames: null, lastReplace: null, retryFiles: [],
+        messages: [], olderTurns: [], currentConversationId: id, lastSentFileNames: null, lastReplace: null, retryFiles: [],
         workspace: null, ...TURN_CLEARED, ...composerFor(get(), id),
       });
       try {
-        const res = await fetch(`/api/conversations/${id}`, { headers: apiHeaders() });
+        const res = await fetch(`/api/conversations/${id}?turns=${PAGE_TURNS}&light=1`, { headers: apiHeaders() });
         if (handleAuthFailure(res)) return;
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const msgs: Message[] = (data.messages || []).map((m: Record<string, unknown>) => {
-          const content = (m.content as string) || '';
-          const dbSegments = m.segments as string | undefined;
-          let segs: Segment[];
-          if (dbSegments && dbSegments !== '[]') {
-            try {
-              segs = JSON.parse(dbSegments) as Segment[];
-            } catch {
-              // Fall back to regex parsing if segments JSON is malformed
-              segs = parseContentIntoInitialSegments(content);
-            }
-          } else {
-            segs = parseContentIntoInitialSegments(content);
-          }
-          return {
-            id: generateId(),
-            role: m.role as Message['role'],
-            content,
-            segments: segs,
-            filesUrl: typeof m.files_url === 'string' ? JSON.parse(m.files_url as string) : (m.files_url || {}),
-            picsUrl: typeof m.pics_url === 'string' ? JSON.parse(m.pics_url as string) : (m.pics_url || []),
-            isStreaming: false,
-            // Both columns are nullable in SQLite, so they arrive as JSON null —
-            // normalize to undefined rather than pretending the cast is true.
-            searchCount: (m.search_count as number | null) ?? undefined,
-            processingTime: (m.processing_time as number | null) ?? undefined,
-            // token_usage is a TEXT JSON column (null for pre-token / failed turns).
-            tokenUsage: parseTokenUsage((m as Record<string, unknown>).token_usage),
-            // Failed turns are persisted flagged — the error and the retry
-            // button must survive a refresh.
-            error: (m.error as string | null | undefined) || undefined,
-            source: (['scheduled', 'event', 'javis_task'] as const).find(v => v === m.source),
-            skills: parseSkillNames((m as Record<string, unknown>).skills),
-            createdAt: parseServerTime((m as Record<string, unknown>).created_at),
-          };
-        });
-
-        // Rebuild accumulated files by merging all assistant messages.
-        // Each message stores only the files generated in that turn (incremental),
-        // so we merge oldest→newest to recover the full set. Later messages
-        // overwrite earlier ones for the same path (regenerated file = fresh URL).
-        let accFiles: Record<string, string> = {};
-        for (const msg of msgs) {
-          if (msg.role === 'assistant' && msg.filesUrl) {
-            Object.assign(accFiles, msg.filesUrl);
-          }
-        }
-
-        // Workspace tree from the conversation's snapshot manifest (set by the
-        // backend at the end of each successful turn).
-        let workspace: WorkspaceManifest | null = null;
-        try {
-          const rawManifest = data.conversation?.snapshot_manifest;
-          const m = typeof rawManifest === 'string' ? JSON.parse(rawManifest) : rawManifest;
-          if (m && m.files && Object.keys(m.files).length > 0) {
-            workspace = m as WorkspaceManifest;
-          }
-        } catch { /* malformed manifest — panel just shows empty */ }
+        const msgs: Message[] = (data.messages || []).map(rowToMessage);
+        const olderTurns: OlderTurn[] = (data.older || []).map(rowToOlderTurn);
+        // Every turn's result files (the server merges the turns this page
+        // has not loaded too): file names in answers link with them.
+        const accFiles = mergeResultFiles(data.files || {}, msgs);
+        const workspace = manifestOf(data.conversation);
 
         // A turn still running server-side (refresh / tab closed mid-run /
         // switched away and back): add a placeholder and replay the run's
         // events into it from the start, then follow it live.
         const running = data.running === true;
-        if (running) {
-          msgs.push({
-            id: generateId(), role: 'assistant', content: '', segments: [],
-            filesUrl: {}, picsUrl: [], isStreaming: true,
-          });
-        }
+        if (running) msgs.push(runPlaceholder());
 
         // toolDetail points into the previous conversation's messages — drop it.
-        set({ messages: msgs, files: accFiles, currentConversationId: id, workspace, toolDetail: null, toolDetailAuto: false, autoOpenedThisTurn: false });
+        set({ messages: msgs, olderTurns, files: accFiles, currentConversationId: id, workspace, toolDetail: null, toolDetailAuto: false, autoOpenedThisTurn: false });
         if (running) get().resumeRun(id, 0);
       } catch (err) {
         console.error('Failed to switch conversation:', err);
@@ -210,6 +221,91 @@ export const createConversationsSlice: StateCreator<ChatState, [], [], Conversat
       loaded();
       if (conversationLoad === loading) conversationLoad = null;
     }
+  },
+
+  loadOlder: (turns = PAGE_TURNS) => {
+    if (olderLoad) return olderLoad;
+    const { currentConversationId: id, messages, olderTurns } = get();
+    const first = messages[0]?.dbId;
+    if (!id || !olderTurns.length || first == null) return Promise.resolve(false);
+    set({ loadingOlder: true });
+    const load = (async () => {
+      try {
+        const n = Math.min(Math.max(1, turns), PAGE_MAX_TURNS);
+        const res = await fetch(`/api/conversations/${id}?turns=${n}&before=${first}&light=1`, { headers: apiHeaders() });
+        if (handleAuthFailure(res) || !res.ok) return false;
+        const data = await res.json();
+        // Another conversation, or this one reloaded, while the page waited.
+        const now = get();
+        if (now.currentConversationId !== id || now.messages[0]?.dbId !== first) return false;
+        const rows: Message[] = (data.messages || []).map(rowToMessage);
+        set({ messages: [...rows, ...now.messages], olderTurns: (data.older || []).map(rowToOlderTurn) });
+        return rows.length > 0;
+      } catch (err) {
+        console.error('Failed to load earlier turns:', err);
+        return false;
+      } finally {
+        olderLoad = null;
+        set({ loadingOlder: false });
+      }
+    })();
+    olderLoad = load;
+    return load;
+  },
+
+  loadThrough: async (dbId: number) => {
+    for (;;) {
+      if (olderLoad) await olderLoad;
+      const { messages, olderTurns } = get();
+      if (messages.some(m => m.dbId === dbId)) return true;
+      const need = olderTurns.filter(t => t.dbId >= dbId).length;
+      if (!need || !await get().loadOlder(need)) return get().messages.some(m => m.dbId === dbId);
+    }
+  },
+
+  loadProcess: (messageId: string) => {
+    const pending = processLoads.get(messageId);
+    if (pending) return pending;
+    const { currentConversationId: id, messages } = get();
+    const m = messages.find(x => x.id === messageId);
+    if (!id || !m?.processPartial || m.dbId == null) return Promise.resolve(!!m && !m.processPartial);
+    const load = (async () => {
+      try {
+        const res = await fetch(`/api/conversations/${id}/messages/${m.dbId}/segments`, { headers: apiHeaders() });
+        if (handleAuthFailure(res) || !res.ok) return false;
+        const segments = JSON.parse((await res.json()).segments || '[]') as Segment[];
+        set(state => ({
+          messages: state.messages.map(x => (x.id === messageId ? { ...x, segments, processPartial: undefined } : x)),
+        }));
+        return true;
+      } catch (err) {
+        console.error('Failed to load the process:', err);
+        return false;
+      } finally {
+        processLoads.delete(messageId);
+      }
+    })();
+    processLoads.set(messageId, load);
+    return load;
+  },
+
+  refreshConversation: async (id: string) => {
+    const anchor = lastDbId(get().messages);
+    if (get().currentConversationId !== id) return;
+    if (anchor == null) return get().switchConversation(id, { force: true });
+    let loaded!: () => void;
+    const loading = new Promise<void>(resolve => { loaded = resolve; });
+    conversationLoad = loading;
+    let reload = false;
+    try {
+      reload = await applyRefresh(get, set, id, anchor);
+    } catch (err) {
+      console.error('Failed to refresh the conversation:', err);
+    } finally {
+      loaded();
+      if (conversationLoad === loading) conversationLoad = null;
+    }
+    if (reload) await get().switchConversation(id, { force: true });
   },
 
   deleteConversation: async (id: string) => {
@@ -335,7 +431,7 @@ export const createConversationsSlice: StateCreator<ChatState, [], [], Conversat
     releaseTakeoverOnLeave(st.currentConversationId, st.desktopControlUrl);
     set({
       currentConversationId: null, draftProjectId: projectId, adoptedDraftId: null,
-      messages: [], files: {}, uploadedFileNames: [], lastSentFileNames: null, lastReplace: null, retryFiles: [],
+      messages: [], olderTurns: [], files: {}, uploadedFileNames: [], lastSentFileNames: null, lastReplace: null, retryFiles: [],
       workspace: null, workspaceOpen: false, toolDetail: null, toolDetailAuto: false,
       ...TURN_CLEARED,
       ...composerFor(st, draftKey(projectId), { reread: st.currentConversationId === null }),
@@ -440,6 +536,7 @@ function dropConversations(ids: string[]) {
       ...(isCurrent ? {
         currentConversationId: null,
         messages: [],
+        olderTurns: [],
         files: {},
         uploadedFileNames: [],
         workspace: null,

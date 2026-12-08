@@ -604,9 +604,16 @@ export interface SharedPage {
 
 export interface Message {
   id: string;
+  /** The `messages` row id; missing on a message this page created itself
+      (store/chat/conversationPage.ts). */
+  dbId?: number;
   role: 'user' | 'assistant' | 'system';
   content: string;
   segments: Segment[];
+  /** A settled turn loaded without the text of its process (thinking, tool
+      output): the steps before the answer are placeholders until it is
+      opened (`loadProcess`). */
+  processPartial?: boolean;
   filesUrl: Record<string, string>;
   picsUrl: string[];
   isStreaming: boolean;
@@ -704,28 +711,6 @@ export const TOOL_CALL_RE = /<!--DRA:TOOL_CALL:START:(\d+)-->\s*\n```(?:dra_tool
 export const TOOL_RESP_RE = /<!--DRA:TOOL_RESP:START:(\d+)-->\s*\n```(?:dra_tool_resp)?\n([\s\S]*?)\n```\s*\n<!--DRA:TOOL_RESP:END:\1-->/g;
 
 export const THINK_RE = /<!--DRA:THINK-->([\s\S]*?)<!--DRA:THINK:END-->/g;
-
-/**
- * Extract only the final answer from an assistant message for history compression.
- *
- * Each agent turn may involve N LLM calls. The first N-1 calls produce intermediate
- * narration ("I'll search for X...") followed by tool calls, and only the N-th call
- * produces the actual answer. This function discards all intermediate narration and
- * retains only the text after the last DRA marker (think / tool_call / tool_resp).
- */
-export function stripMarkers(text: string): string {
-  const draEnd = /<!--DRA:(?:THINK:END|TOOL_CALL:END:\d+|TOOL_RESP:END:\d+)-->/g;
-  let lastEnd = 0;
-  let m: RegExpExecArray | null;
-  while ((m = draEnd.exec(text)) !== null) {
-    lastEnd = m.index + m[0].length;
-  }
-  if (lastEnd > 0) {
-    return text.slice(lastEnd).replace(/\n{2,}/g, '\n\n').trim();
-  }
-  // No markers — direct answer (e.g. non-streaming path)
-  return text.replace(/\n{2,}/g, '\n\n').trim();
-}
 
 /**
  * Lower-cased file extension including the dot, or '' when there is none.

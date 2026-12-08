@@ -105,8 +105,7 @@ export const createMessagesSlice: StateCreator<ChatState, [], [], MessagesSlice>
   addUserMessage: (content: string, kept?: Record<string, string>) => {
     // Record attachment names on the user message (empty URLs — just labels)
     // so uploads stay visible in the transcript. Read pendingFiles here:
-    // startStream clears them right after. Harmless for prior_files, which is
-    // accumulated from assistant messages only.
+    // startStream clears them right after.
     const attachments: Record<string, string> = { ...kept };
     for (const f of get().pendingFiles) attachments[f.name] = '';
     // Skills picked in the composer ride the user message: startStream sends

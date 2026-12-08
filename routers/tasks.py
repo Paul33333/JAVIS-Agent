@@ -55,6 +55,7 @@ from routers.common import (
     _notify_conversations,
     _owner_id_of,
     _owns,
+    _server_history,
 )
 from routers.projects import (
     _assert_same_owner,
@@ -82,36 +83,6 @@ router = APIRouter()
 # piece it cannot own is turning a task into a turn, which needs the
 # persistence wrapper (`routers.research._stream_with_persistence`) — so it is
 # injected as `_launch_scheduled_turn`.
-
-
-def _server_history(rows: List[dict], max_chars: Optional[int] = None):
-    """(history, prior_files) for a `continue` run, rebuilt from the DB the
-    way the browser's buildHistory does: user rows + successful assistant
-    answers (failed turns name files the next turn won't have), and the
-    cumulative deliverables as the no-snapshot restore fallback.
-
-    `max_chars` drops the OLDEST messages until the rest fit: history sits in
-    the turn's head, which compaction never folds."""
-    history: List[dict] = []
-    prior_files: Dict[str, str] = {}
-    for r in rows:
-        if r["role"] == "user":
-            history.append({"role": "user", "content": r["content"] or ""})
-        elif r["role"] == "assistant" and not r.get("error"):
-            if r["content"]:
-                history.append({"role": "assistant", "content": r["content"]})
-            try:
-                files = json.loads(r.get("files_url") or "{}")
-            except (json.JSONDecodeError, TypeError):
-                files = {}
-            if isinstance(files, dict):
-                prior_files.update({k: v for k, v in files.items()
-                                    if isinstance(k, str) and isinstance(v, str) and v})
-    if max_chars is not None:
-        total = sum(len(h["content"]) for h in history)
-        while history and total > max_chars:
-            total -= len(history.pop(0)["content"])
-    return history, prior_files or None
 
 
 async def _launch_scheduled_turn(task: dict, trigger: str):

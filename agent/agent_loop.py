@@ -92,7 +92,7 @@ from features import (
     scheduler as sched_mod,
     skills as skills_mod,
 )
-from javis import javis_handover
+from javis import javis_handover, javis_workspace
 from sandbox import docker_sandbox, e2b_persist, preview_store
 from sandbox.sandbox_manager import (
     SharedSandboxContext,
@@ -501,8 +501,9 @@ class AgentLoop:
         # the newest one rides the matching tool_resp event so the UI can
         # offer 撤销 on that row.
         self.memory_writes: List[Dict[str, Any]] = []
-        # Per-turn Javis state (dra-notify count) — javis.tool_call.
-        self._javis_turn: Dict[str, Any] = {}
+        # Per-turn Javis state (dra-notify count; the model and thinking depth
+        # a `dra-task start` hands on to its task) — javis.tool_call.
+        self._javis_turn: Dict[str, Any] = {"model": model_name, "effort": reasoning_effort}
         # Set in prepare(): this turn is Javis's main line (no desktop there).
         self._in_mainline = False
         self._pending_memory_write: Optional[Dict[str, Any]] = None
@@ -710,6 +711,14 @@ class AgentLoop:
                     await self.ctx.reset_todo(self.user_question)
             except Exception as e:
                 logger.warning(f"Main-line TODO.md reset for {self.conversation_id} failed: {e}")
+            # Its workspace: scratch and reading copies go by age (javis_workspace.py).
+            if self._in_mainline and javis_workspace.due(self.conversation_id):
+                try:
+                    removed = (await self.ctx.run_housekeeping(javis_workspace.sweep_script())).splitlines()
+                    if removed:
+                        logger.info(f"🧹 Main-line sweep removed {len(removed)} files: {', '.join(removed[:10])}")
+                except Exception as e:
+                    logger.warning(f"Main-line sweep for {self.conversation_id} failed: {e}")
 
         # After the restore (the latest project version must win over any
         # copy a snapshot carried), before this turn's uploads.

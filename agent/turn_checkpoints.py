@@ -29,7 +29,7 @@ import time
 import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from core import db
+from core import db, segments as segments_mod
 from core.config import config, logger
 
 STOPPED = "已停止生成"
@@ -68,7 +68,7 @@ class TurnCheckpoint:
 
     def _fields(self) -> Dict[str, Any]:
         usage = self.token_usage if (self.token_usage or {}).get("total_tokens") else None
-        return {"segments": json.dumps(self.segments), "token_usage": json.dumps(usage) if usage else None,
+        return {"segments": segments_mod.dumps(self.segments), "token_usage": json.dumps(usage) if usage else None,
                 "processing_time": time.time() - self._started}
 
     async def tick(self, force: bool = False) -> None:

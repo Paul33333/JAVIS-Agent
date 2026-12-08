@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 import aiosqlite
 
+from core import segments as _segments
 from core.data_layout import path as _data_path
 
 DB_PATH = _data_path("conversations.db")
@@ -832,8 +833,10 @@ async def init_db():
         await db.execute(
             "CREATE INDEX IF NOT EXISTS idx_javis_tasks_owner ON javis_tasks(owner, status, created_at)")
         # Migration: a queued `dra-task retry` (the round it starts, and its
-        # connector access), and how many event turns have asked for one.
-        for col in ("pending_message TEXT", "pending_access INTEGER", "retries INTEGER NOT NULL DEFAULT 0"):
+        # connector access), how many event turns have asked for one, and the
+        # model + thinking depth of the main-line turn that started the task.
+        for col in ("pending_message TEXT", "pending_access INTEGER", "retries INTEGER NOT NULL DEFAULT 0",
+                    "model_name TEXT", "reasoning_effort TEXT"):
             try:
                 await db.execute(f"ALTER TABLE javis_tasks ADD COLUMN {col}")
             except aiosqlite.OperationalError:
@@ -903,6 +906,41 @@ async def init_db():
             if col not in have:
                 await db.execute(f"ALTER TABLE usage_events ADD COLUMN {col} {decl}")
         await db.commit()
+        await _compact_stored_segments(db)
+
+
+# `PRAGMA user_version` once stored segments are in core/segments.py's form.
+SEGMENTS_COMPACT_VERSION = 1
+
+
+async def _compact_stored_segments(db) -> None:
+    """Once: rewrite the stored segments without their duplicate fields and
+    as UTF-8 (core/segments.py; lossless). In batches, so a large database
+    is not held in memory at once."""
+    cursor = await db.execute("PRAGMA user_version")
+    if (await cursor.fetchone())[0] >= SEGMENTS_COMPACT_VERSION:
+        return
+    last = 0
+    while True:
+        cursor = await db.execute(
+            "SELECT id, segments FROM messages WHERE id > ? AND role = 'assistant' ORDER BY id LIMIT 200", (last,))
+        rows = await cursor.fetchall()
+        if not rows:
+            break
+        for row_id, raw in rows:
+            last = row_id
+            try:
+                segs = json.loads(raw or "[]")
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(segs, list):
+                continue
+            new = _segments.dumps(segs)
+            if new != raw:
+                await db.execute("UPDATE messages SET segments = ? WHERE id = ?", (new, row_id))
+        await db.commit()
+    await db.execute(f"PRAGMA user_version = {SEGMENTS_COMPACT_VERSION}")
+    await db.commit()
 
 
 # A turn's origin in the ledger, from its newest user row's messages.source.
@@ -2155,6 +2193,77 @@ async def get_messages(conv_id: str) -> List[Dict[str, Any]]:
         )
         rows = await cursor.fetchall()
     return [dict(r) for r in rows]
+
+
+_MESSAGE_COLUMNS = ("id, conversation_id, role, content, segments, files_url, pics_url, "
+                    "search_count, processing_time, token_usage, error, source, skills, created_at")
+
+
+async def get_messages_page(conv_id: str, *, turns: Optional[int] = None, before: Optional[int] = None,
+                            after: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Part of a conversation, oldest first. `after`: the rows after that id.
+    Otherwise the last `turns` turns (a turn starts at a user row) before
+    `before` — every earlier row when there are no more turns than that."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        if after is not None:
+            cursor = await db.execute(
+                f"SELECT {_MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
+                (conv_id, after))
+            return [dict(r) for r in await cursor.fetchall()]
+        upper = before if before is not None else 2 ** 62
+        start = 0
+        if turns is not None:
+            if turns <= 0:
+                return []
+            cursor = await db.execute(
+                "SELECT id FROM messages WHERE conversation_id = ? AND role = 'user' AND id < ? "
+                "ORDER BY id DESC LIMIT 1 OFFSET ?", (conv_id, upper, turns - 1))
+            row = await cursor.fetchone()
+            # Fewer turns than that: everything before `before`.
+            start = row["id"] if row else 0
+        cursor = await db.execute(
+            f"SELECT {_MESSAGE_COLUMNS} FROM messages WHERE conversation_id = ? AND id >= ? AND id < ? "
+            "ORDER BY id ASC", (conv_id, start, upper))
+        return [dict(r) for r in await cursor.fetchall()]
+
+
+async def get_turn_index(conv_id: str, before: int) -> List[Dict[str, Any]]:
+    """The questions before message `before`, oldest first: what the turn
+    outline lists for the turns a page has not loaded."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT id, content, source, created_at FROM messages "
+            "WHERE conversation_id = ? AND role = 'user' AND id < ? ORDER BY id ASC", (conv_id, before))
+        return [dict(r) for r in await cursor.fetchall()]
+
+
+async def get_message_segments(conv_id: str, message_id: int) -> Optional[str]:
+    """One message's stored segments (None: no such message here)."""
+    async with _connect() as db:
+        cursor = await db.execute(
+            "SELECT segments FROM messages WHERE conversation_id = ? AND id = ?", (conv_id, message_id))
+        row = await cursor.fetchone()
+    return row[0] if row else None
+
+
+async def message_exists(conv_id: str, message_id: int) -> bool:
+    async with _connect() as db:
+        cursor = await db.execute(
+            "SELECT 1 FROM messages WHERE conversation_id = ? AND id = ?", (conv_id, message_id))
+        return await cursor.fetchone() is not None
+
+
+async def get_history_rows(conv_id: str) -> List[Dict[str, Any]]:
+    """Every row without its process: what a turn's history and the
+    conversation's result files are rebuilt from (routers.common._server_history)."""
+    async with _connect() as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            "SELECT id, role, content, files_url, error FROM messages "
+            "WHERE conversation_id = ? ORDER BY id ASC", (conv_id,))
+        return [dict(r) for r in await cursor.fetchall()]
 
 
 async def save_turn_checkpoint(cp_id: str, conv_id: str, segments: str, token_usage: Optional[str],

@@ -16,6 +16,7 @@ import type { OutlinePref, Turn, TurnGroup, TurnLabel } from '../../utils/turns'
 import { formatMessageTimeFull } from '../../utils/messageTime';
 import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../../store/chatStore';
+import { olderTurnMessage } from '../../store/chat/conversationPage';
 import { BlockIcon } from '../javis/JavisEventCards';
 import { ChevronRightIcon, ListIcon, UserIcon } from '../icons';
 
@@ -127,17 +128,28 @@ function useScrollSpy(container: HTMLElement | null, turns: Turn[], enabled: boo
     };
   }, [scrollport, enabled, ids]);
 
-  const jumpTo = useCallback((index: number) => {
+  const jumpTo = useCallback((index: number, instant = false) => {
     const root = scrollport();
     const turn = turnsRef.current[index];
     const el = turn && document.getElementById(`turn-${turn.userMessage.id}`);
-    if (!root || !el) return;
+    if (!root || !turn) return;
+    if (!el) {
+      // Not loaded yet (before the page's turns): load back to it, then go.
+      const dbId = turn.userMessage.dbId;
+      if (dbId == null) return;
+      setActive(index);
+      void useChatStore.getState().loadThrough(dbId).then(ok => {
+        // Instantly: the turns it loaded put it far above.
+        if (ok) requestAnimationFrame(() => requestAnimationFrame(() => jumpTo(index, true)));
+      });
+      return;
+    }
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     lockUntil.current = performance.now() + 800;
     setActive(index);
     root.scrollTo({
       top: root.scrollTop + el.getBoundingClientRect().top - root.getBoundingClientRect().top - JUMP_MARGIN,
-      behavior: reduced ? 'auto' : 'smooth',
+      behavior: reduced || instant ? 'auto' : 'smooth',
     });
   }, [scrollport]);
 
@@ -436,7 +448,11 @@ export default function TurnOutline({ isStreaming, panelOpen, container }: TurnO
   // The user messages only, shallow-compared: they keep their identity while
   // an answer streams, so the outline is not re-rendered per token.
   const userMessages = useChatStore(useShallow(s => s.messages.filter(m => m.role === 'user')));
-  const turns = useMemo(() => deriveTurns(userMessages), [userMessages]);
+  // The questions before the loaded turns come first: listed, loaded on a jump.
+  const olderTurns = useChatStore(s => s.olderTurns);
+  const turns = useMemo(
+    () => deriveTurns([...olderTurns.map(olderTurnMessage), ...userMessages]),
+    [olderTurns, userMessages]);
   const labels = useMemo(() => turns.map(t => turnLabel(t.userMessage)), [turns]);
   const [ownOnly, toggleOwn] = useOwnOnly();
   const hasOthers = useMemo(() => turns.some(t => !isOwnTurn(t.userMessage)), [turns]);

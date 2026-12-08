@@ -17,7 +17,7 @@ from agent import turn_checkpoints
 from agent.agent_loop import non_stream_qa, stream_qa
 from agent.prompts import get_system_prompt, javis_turn_context
 from agent.vision import detect_vision_uploads
-from core import run_registry, user_events
+from core import run_registry, segments as segments_mod, user_events
 from core.auth import get_api_or_jwt_user, is_user_disabled
 from core.config import (
     config,
@@ -35,6 +35,7 @@ from core.db import (
     get_compaction,
     get_conversation,
     get_desktop_snapshot_keys,
+    get_history_rows,
     get_snapshot_keys,
     get_subagent_trace,
     list_compactions,
@@ -53,6 +54,7 @@ from routers.common import (
     _notify,
     _owned_conversation,
     _owns,
+    _server_history,
     _token_usage_json,
 )
 from routers.projects import _project_context
@@ -106,6 +108,10 @@ class Question(BaseModel):
     # The replaced turn's attachments (names as the user sees them) to send
     # again — they are already on the host disk.
     keep_files: Optional[List[str]] = None
+    # The web UI holds only the turns on screen (frontend.md "Loading a
+    # conversation"): the history and the earlier turns' files come from the
+    # database, not from `history` / `prior_files`. Needs a conversation_id.
+    server_history: bool = False
 
 
 def _kept_uploads(target: dict, keep: Optional[List[str]]):
@@ -167,6 +173,23 @@ async def model_info(current: tuple = Depends(get_api_or_jwt_user)):
         "workspace_root": config.workspace_root if local else None,
         "workspace_opener": docker_sandbox.folder_opener() if local else None,
     }
+
+
+async def _history_from_db(conv_id: str, request: Question, replace_target: Optional[dict]):
+    """(history, prior_files) of the turns before this one, rebuilt from the
+    database as for an event or scheduled turn (`_server_history`). Read
+    before this turn changes the rows: an edited last turn is left out (it is
+    deleted below), and so is a retried question already stored (with the
+    failed attempt's error rows after it)."""
+    rows = await get_history_rows(conv_id)
+    if replace_target is not None and replace_target["mode"] == "replace":
+        rows = [r for r in rows if r["id"] < replace_target["id"]]
+    elif request.retry or replace_target is not None:
+        last_user = next((i for i in range(len(rows) - 1, -1, -1) if rows[i]["role"] == "user"), None)
+        if (last_user is not None and rows[last_user]["content"] == request.user_question
+                and all(r["role"] == "assistant" and r.get("error") for r in rows[last_user + 1:])):
+            rows = rows[:last_user]
+    return _server_history(rows)
 
 
 @router.post("/DeepResearchAgent")
@@ -231,6 +254,9 @@ async def deep_research_agent(request: Question, current: tuple = Depends(get_ap
             # A new upload of the same name replaces the kept one.
             new_names = {strip_upload_prefix(n) for n in request.file_name or []}
             request.file_name = [n for n in kept if strip_upload_prefix(n) not in new_names] + (request.file_name or [])
+
+    if request.server_history and conv_id:
+        request.history, request.prior_files = await _history_from_db(conv_id, request, replace_target)
 
     # Vision: which of this turn's uploads are REAL images (magic sniff)?
     # The names only inform the system prompt (what the model is about to
@@ -785,7 +811,7 @@ async def _persist_assistant(conversation_id: str, payload: dict) -> None:
     try:
         await add_message(
             conversation_id, "assistant", answer,
-            segments=json.dumps(segments),
+            segments=segments_mod.dumps(segments),
             files_url=json.dumps(payload.get("files_url") or {}),
             pics_url=json.dumps(payload.get("pics_url") or []),
             search_count=payload.get("search_count"),

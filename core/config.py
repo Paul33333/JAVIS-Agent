@@ -768,6 +768,15 @@ class AgentConfig:
     javis_task_question_wait: int = 300         # seconds before an unanswered one goes to the owner
     javis_owner_rounds_max_lines: int = 8       # the owner's own rounds in tasks, per turn context
     javis_task_event_retries: int = 2           # dra-task retry from event turns, per task
+    # The main line's workspace is swept by the host, not judged by a model
+    # (javis_workspace.py, javis.md §P3.6): where a file is says how long it
+    # lives. Scratch (temp/, loose files at the top) and reading copies
+    # (tasks/, fetched again with `dra-task get`) go after these ages; what
+    # must last is kept in outputs/ or research/<topic>/, never swept.
+    javis_sweep_scratch_hours: int = 48
+    javis_sweep_copies_days: int = 14
+    javis_sweep_cache_days: int = 7             # ~/.cache (pip, npm): files untouched this long
+    javis_sweep_interval_hours: int = 6         # at most this often, at the start of a main-line turn
     javis_task_progress_max_chars: int = 1200   # where a failed / stopped task had got to, in its event
     turn_checkpoint_seconds: float = 10.0       # turn_checkpoints.py: at most this often
     javis_task_send_max_chars: int = 4000       # dra-task send: one message

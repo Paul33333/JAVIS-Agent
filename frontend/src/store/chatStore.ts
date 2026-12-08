@@ -41,7 +41,7 @@ bindStore(useChatStore);
 useChatStore.subscribe(syncComposerDraft);
 
 export { apiHeaders } from './chat/shared';
-export { buildHistory, parseContentIntoInitialSegments } from './chat/messageUtils';
+export { parseContentIntoInitialSegments } from './chat/messageUtils';
 export { composerKey } from './chat/composerDrafts';
 export { openNewChat, pendingConversationLoad } from './chat/conversationsSlice';
 export type { ChatState } from './chat/types';

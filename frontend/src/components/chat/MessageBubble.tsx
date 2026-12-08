@@ -224,6 +224,18 @@ function MessageBubble({ message, msgIndex, isLast, onShared }: MessageBubblePro
     setExecutionOpen(message.isStreaming || !hasContentBeforeAnswer);
   }
 
+  // A settled turn loaded without its process (conversationPage.ts): the
+  // steps are fetched the first time 执行过程 opens.
+  const [processFailed, setProcessFailed] = useState(false);
+  const processPartial = !!message.processPartial;
+  useEffect(() => {
+    if (!executionOpen || !processPartial) return;
+    let alive = true;
+    setProcessFailed(false);
+    void useChatStore.getState().loadProcess(message.id).then(ok => { if (alive && !ok) setProcessFailed(true); });
+    return () => { alive = false; };
+  }, [executionOpen, processPartial, message.id]);
+
   // Tool responses indexed by the call they belong to. Scanning `segments` per
   // tool_call instead made rendering O(n²) in segment count — and it re-ran on
   // every streamed token.
@@ -281,11 +293,12 @@ function MessageBubble({ message, msgIndex, isLast, onShared }: MessageBubblePro
     // The page is rendered server-side from the DB, addressed by turn index
     // (count of user messages before this turn's question — the server's
     // turn split follows the same rule as deriveTurns).
-    const { messages: allMessages, currentConversationId, conversations } = useChatStore.getState();
+    const { messages: allMessages, currentConversationId, conversations, olderTurns } = useChatStore.getState();
     if (!currentConversationId) return;
     let start = msgIndex;
     while (start > 0 && allMessages[start].role !== 'user') start--;
-    const turn = allMessages.slice(0, start).filter(m => m.role === 'user').length;
+    // The turns before the loaded ones count too.
+    const turn = olderTurns.length + allMessages.slice(0, start).filter(m => m.role === 'user').length;
     setShareError(false);
     setSharing(true);
     try {
@@ -525,7 +538,9 @@ function MessageBubble({ message, msgIndex, isLast, onShared }: MessageBubblePro
                 {/* Rendered only while open: a settled long turn would
                     otherwise mount hundreds of hidden rows — on every
                     conversation load, and once more as the turn ends. */}
-                {executionOpen && collapsedSegments.map((seg, i) => renderSegment(seg, i))}
+                {executionOpen && (processPartial
+                  ? <ProcessLoading failed={processFailed} />
+                  : collapsedSegments.map((seg, i) => renderSegment(seg, i)))}
               </TurnProcess>
               {visibleSegments.map((seg, i) => renderSegment(seg, lastAnswerIdx + i))}
             </>
@@ -609,6 +624,12 @@ function MessageBubble({ message, msgIndex, isLast, onShared }: MessageBubblePro
 // Without memo every streamed token re-rendered every message in the
 // conversation, not just the one being written.
 export default memo(MessageBubble);
+
+function ProcessLoading({ failed }: { failed: boolean }) {
+  return failed
+    ? <div className="py-1 text-[13px] text-warn">执行过程没能载入。收起后再展开，可以重试。</div>
+    : <div className="py-1"><PendingIndicator label="正在载入执行过程" /></div>;
+}
 
 function fmtK(n: number): string {
   return n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : `${n}`;

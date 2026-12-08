@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message, SSEEvent } from '../types';
 import { flushDrafts } from './chat/composerDrafts';
-import { buildHistory, useChatStore } from './chatStore';
+import { useChatStore } from './chatStore';
 
 const initial = useChatStore.getState();
 const st = () => useChatStore.getState();
@@ -446,14 +446,6 @@ describe('re-attaching to a detached run', () => {
 });
 
 describe('history and conversations', () => {
-  it('buildHistory skips failed turns', () => {
-    const h = buildHistory([
-      msg('user', { content: 'q1' }), msg('assistant', { content: 'a1' }),
-      msg('user', { content: 'q2' }), msg('assistant', { content: 'narration', error: 'x' }),
-    ]);
-    expect(h).toEqual([{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'a1' }, { role: 'user', content: 'q2' }]);
-  });
-
   it('a list refresh without the open conversation means it was deleted elsewhere', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ conversations: [{ id: 'b', title: 'B' }] }))));
     useChatStore.setState({
@@ -499,7 +491,7 @@ describe('model info and reasoning effort', () => {
       return new Response(JSON.stringify({ conversations: [] }));
     }));
     useChatStore.setState({ currentConversationId: 'c1', messages: [msg('user', { content: 'q' })] });
-    await st().startStream('q', [], model);
+    await st().startStream('q', model);
     return bodies[0];
   }
 
@@ -595,13 +587,13 @@ describe('picked skills', () => {
     st().setPendingSkills(['data-charts']);
     st().addUserMessage('画图');
     expect(st().messages[0].skills).toEqual(['data-charts']);
-    await st().startStream('画图', [], 'deepseek-flash');
+    await st().startStream('画图', 'deepseek-flash');
     expect(bodies[0].skills).toEqual(['data-charts']);
     expect(st().pendingSkills).toEqual([]);
 
     // A turn without picks sends none.
     st().addUserMessage('再来');
-    await st().startStream('再来', [], 'deepseek-flash');
+    await st().startStream('再来', 'deepseek-flash');
     expect(bodies[1].skills).toBeUndefined();
 
     // Retry of the first turn replays its skills from its user message.
@@ -661,8 +653,10 @@ describe('编辑 a user message', () => {
     st().endEdit();
     expect(st().replaceLastTurn('q2 edited', 'deepseek-flash', edit)).toBe(true);
     await vi.waitFor(() => expect(bodies.length).toBe(1));
+    // The history before the replaced turn is the server's to rebuild.
     expect(bodies[0]).toMatchObject({ user_question: 'q2 edited', replace_question: 'q2', keep_files: ['pic.png'],
-                                      history: [{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'a1' }] });
+                                      server_history: true });
+    expect(bodies[0].history).toBeUndefined();
     expect(bodies[0].retry).toBeUndefined();
     const users = st().messages.filter(m => m.role === 'user');
     expect(users.map(m => m.content)).toEqual(['q1', 'q2 edited']);
@@ -727,7 +721,7 @@ describe('composer drafts', () => {
   const sendFromDraft = async (question: string) => {
     st().setComposerText('');
     st().addUserMessage(question);
-    await st().startStream(question, [], 'm');
+    await st().startStream(question, 'm');
   };
 
   beforeEach(() => {
@@ -854,7 +848,7 @@ describe('composer drafts', () => {
     st().setPendingSkills(['charts']);
     st().setComposerText('');
     st().addUserMessage('问题');
-    await st().startStream('问题', [], 'm');
+    await st().startStream('问题', 'm');
     reload();
     await st().switchConversation('a');
     expect(st().composerText).toBe('');
@@ -1311,7 +1305,7 @@ describe('the transcript follows what the user sends', () => {
       ? sseResponse(['data: {"type": "complete", "answer": "ok", "ok": true, "segments": [], "files_url": {}, "pics_url": []}\n\n', 'data: [DONE]\n\n'])
       : new Response(JSON.stringify({ conversations: [] })))));
     useChatStore.setState({ currentConversationId: 'c1', messages: [msg('user', { content: 'q' })], followLatestTick: 4 });
-    const p = st().startStream('q', [], 'm');
+    const p = st().startStream('q', 'm');
     // Set synchronously with the placeholder: the view jumps as the question appears.
     expect(st().followLatestTick).toBe(5);
     await p;

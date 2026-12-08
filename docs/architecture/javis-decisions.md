@@ -36,6 +36,8 @@ Why Javis is the way it is. One entry per decision that someone might want to re
 
 **Task → Javis is a pull (§P3.35).** A push would grow the one workspace that never ends.
 
+**The main line's workspace is swept by place (§P3.6).** The main line never ends, so its workspace only grew (540 MB after three weeks: recurring work's files, scratch, reading copies, a package cache). A model turn deciding file by file what to keep could not keep up: erring on keeping, it set aside whatever memory mentioned in a folder nothing ever left, and once deleted copies still in use. Where a file is now decides how long it lives, and the host removes it; recurring work moved into its own task, so its files never reach the main line. Judgment is left where only it helps: whether a `research/` topic is finished.
+
 **Javis may answer a task, but only with material and clarification (§P3.39).** A task used to stall on something only Javis had. Letting an event turn instruct a full-access task is exactly what §P3.36 forbids, so the exception is as narrow as it can be made on the host: that question, alone, as the output of the task's own command, never an approval.
 
 **What the owner does in a task never wakes Javis (§P3.38).** An event was the first idea. A main-line turn for it costs tens of thousands of tokens, re-verifies what the owner has just read, and may even notify them about it. It is recorded for the next turn instead.

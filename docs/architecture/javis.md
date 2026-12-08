@@ -31,7 +31,7 @@ Basics: a **single owner** (the deployment's first account); reached through the
 - **It is an ordinary conversation**: live stream, stop, persistence, workspace, memory, skills and connectors work as in any chat. Messages the owner types are ordinary turns; `routers/research.py` adds the Javis prompt section.
 - **Event turns** rebuild their history server-side, like a scheduled task's `continue` mode (errored rows skipped). Their user row has `messages.source = 'event'`.
 - **Every main-line turn sees the same history window** (`javis.cap_history`): at most `javis_history_max_messages` (30) messages and `javis_history_max_chars` (60K). Typed turns cap the browser's whole history in `routers/research.py`; event turns cap the line rebuilt from the DB. The cap is needed because the main line never ends and the history sits in the turn's head, which compaction never folds.
-- **The window moves in steps** (`javis_history_step_messages`, 10, at most half the window): its start is the smallest multiple of the step that fits both caps, moved forward to a question. A window that slid by one turn changed the prompt right after the system message every time, and no turn could reuse the previous one's prompt cache (§6b). Older turns stay reachable as turn records (`/tmp/dra_history/turn-<N>.txt`). The web UI still loads every main-line message.
+- **The window moves in steps** (`javis_history_step_messages`, 10, at most half the window): its start is the smallest multiple of the step that fits both caps, moved forward to a question. A window that slid by one turn changed the prompt right after the system message every time, and no turn could reuse the previous one's prompt cache (§6b). Older turns stay reachable as turn records (`/tmp/dra_history/turn-<N>.txt`). The web UI loads the last turns and earlier ones on the way up, a turn's process when it is opened, and the typed turn's history comes from the database too ([frontend.md](frontend.md) "Loading a conversation").
 - **One workspace directory for all main-line work.** `TODO.md` is this turn's plan: `AgentLoop.prepare` rewrites it from the template every main-line turn, after the restore (`ctx.reset_todo`, best effort). The main line's workspace prompt drops "check the workspace first": quick tasks need no plan and no look around; multi-turn work gets its own folder with a notes file.
 
 ### 2. Event inbox and worker (`javis/javis.py`, `javis/javis_db.py`)
@@ -168,6 +168,12 @@ Same gates as §3: main line only, standalone (no `cd … &&` before it, nothing
 
 A small persistent home: personal files the owner wants kept, and scratch for quick work. Heavy work happens in tasks.
 
+**Where a file is says how long it lives** (why: [javis-decisions.md](javis-decisions.md) "The main line's workspace is swept by place").
+- **The host sweeps, nothing is judged** (`javis/javis_workspace.py`): at the start of a main-line turn, at most every `javis_sweep_interval_hours` (6), a `find -P` inside the sandbox removes `temp/` files and loose top-level files (not TODO.md, not dotfiles) unchanged for `javis_sweep_scratch_hours` (48), `tasks/` copies fetched more than `javis_sweep_copies_days` (14) ago (`dra-task get` writes a new file, so its time is the fetch), and `~/.cache` files untouched for `javis_sweep_cache_days` (7). `outputs/`, `research/`, `upload/` and the mirrors are never touched. Same on docker and e2b; the removed paths go to the backend log.
+- **The prompt says so** (`_JAVIS_WORKFLOW` "Where files live here"): scratch in `temp/`, what must last in `outputs/` (for the owner) or `research/<topic>/` (kept for a thread); a copy relied on past two weeks goes to `research/<topic>/`. The ages are drift-guarded against config (`tests/test_javis.py`).
+- **Recurring work lives in one task of its own** (`_JAVIS_WORKFLOW` "Recurring work"): the first part `dra-task start`s it with the standing brief, every later part is a `dra-task send`; the task keeps the series' files and earlier parts, the main line ticks progress in memory and passes the deliverable on. A scheduled prompt for a series only dispatches; the closing steps can live in the series' memory file.
+- **What still takes judgment is only `research/`**: which topic is finished. That is a judgment for an occasional scheduled turn (weekly is enough), which reviews each `research/<topic>/` against the threads in memory, deletes what is finished and can be fetched again, and asks the owner about what might be worth keeping.
+
 ### P3.7 The web UI
 
 A task's conversation has a banner back to the main line; everything else is the normal chat page. A finished task reaches the owner only through the main line's judgment. Where tasks are listed: §P3.14, [design.md](design.md).
@@ -183,6 +189,7 @@ Events, notices, `dra-later`, `dra-watch`, the history window, the turn context,
 3. The main line's directory is a small persistent home.
 4. **Memory in a task is read-only**: the main line is its single writer; a task reports what it learned.
 5. `dra-ask` is available in a task, with the normal timeout (§P3.21, §P3.39).
+6. **The model follows the turn that started the task too** (2026-12-08): the model and thinking depth the owner picked for that typed turn, the default model in an event turn. Recorded on the task (`javis_tasks.model_name` / `reasoning_effort`, handed over by the AgentLoop in `_javis_turn`), used by every round (`send`, `retry`); one the deployment no longer offers falls back to the default (`javis_tasks.task_model`). Scheduled runs, event turns and sub-agents stay on the default model.
 
 ### P3.10 – P3.12
 
@@ -233,7 +240,7 @@ Superseded by [design.md](design.md) (the desk and 后台, with counts on the ra
 A path string the model types means three things (the task's workspace, the main line's, the main line's reading copy), and nothing checked that the reader could open it. So there is **one name: `tasks/ID/PATH` is the task's original**, for the owner, everywhere. The main line's `tasks/ID/` keeps `get` reading copies for the model; nothing owner-facing points at a copy.
 - **`dra-notify --file PATH`** (repeatable, `javis_notify_max_files` 5): `javis_tasks.resolve_ref` maps `tasks/ID/PATH` to the task's conversation and any other path to the main line's, through `resolve_file` (confined, must exist now). Any bad path → `[not sent]` with the reason. Stored as `javis_notifications.files`.
 - **The task event** lists result files as `tasks/ID/outputs/…`; `get`'s output and the prompt say the same.
-- **Web UI** (`JavisFiles.tsx`): every chip opens `/workspace-file/<task conversation>`, the current original, checked by `_owns`. The workspace panel shows 任务成果 and leaves the reading copies out; in answers, `tasks/ID/PATH` becomes a link only when the file is known to exist (`fileRefs.withTaskFiles`).
+- **Web UI** (`JavisFiles.tsx`): every chip opens `/workspace-file/<task conversation>`, the current original, checked by `_owns`. The workspace panel shows 任务成果 above the main line's own files, folded to a line per task and only the newest three plus results not opened yet (at most six, `outputsShown`; the rest on the 后台 page): a list of every task once pushed the main line's files 40 rows down. It leaves the reading copies out; in answers, `tasks/ID/PATH` becomes a link only when the file is known to exist (`fileRefs.withTaskFiles`).
 - **osascript** goes out only while no web UI of the owner is connected (§5).
 
 ### P3.20 Recurring tasks from the main line: `dra-schedule`

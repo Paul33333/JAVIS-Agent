@@ -680,12 +680,50 @@ class TestMainlineContext:
             loop = al.AgentLoop(user_question="提醒我喝水", history=[], conversation_id=conv["id"])
             loop.ctx.initialize_workspace = AsyncMock()
             loop.ctx.reset_todo = AsyncMock()
+            loop.ctx.run_housekeeping = AsyncMock(return_value="")
             loop._install_turn_records = AsyncMock()
             loop._prime_todo_baseline = AsyncMock()
             await loop.prepare()
             assert loop.ctx.reset_todo.await_count == expect
             if expect:
                 loop.ctx.reset_todo.assert_awaited_with("提醒我喝水")
+
+    @pytest.mark.asyncio
+    async def test_the_main_line_workspace_is_swept_at_most_every_few_hours(self, tmp_db, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        from javis import javis_workspace
+        monkeypatch.setattr(javis_workspace, "_last", {})
+        o = await _owner()
+        main = await javis.mainline(o)
+        other = await db_mod.create_conversation("x", o)
+        calls = []
+        for conv in (main, main, other):
+            loop = al.AgentLoop(user_question="q", history=[], conversation_id=conv["id"])
+            loop.ctx.initialize_workspace = AsyncMock()
+            loop.ctx.reset_todo = AsyncMock()
+            loop.ctx.run_housekeeping = AsyncMock(return_value="temp/a.txt\n./b.txt\n")
+            loop._install_turn_records = AsyncMock()
+            loop._prime_todo_baseline = AsyncMock()
+            await loop.prepare()
+            calls.append(loop.ctx.run_housekeeping.await_count)
+        # The main line once (the second turn is within the interval), never another conversation.
+        assert calls == [1, 0, 0]
+        monkeypatch.setattr(javis_workspace, "_last", {main["id"]: -1e9})
+        assert javis_workspace.due(main["id"])
+
+    def test_the_sweep_touches_only_scratch_copies_and_caches(self):
+        from javis import javis_workspace
+        script = javis_workspace.sweep_script()
+        assert f"-mmin +{config.javis_sweep_scratch_hours * 60}" in script
+        assert f"tasks -mindepth 1 -type f -mtime +{config.javis_sweep_copies_days}" in script
+        for kept in ("outputs", "research", "upload", "memories"):
+            assert kept not in script
+        assert script.count("find -P") == script.count("find ")   # never follows a link
+        # The main-line prompt states the same ages.
+        from agent import prompts
+        assert f"{config.javis_sweep_scratch_hours} hours" in prompts._JAVIS_WORKFLOW
+        assert f"`tasks/` {config.javis_sweep_copies_days} days" in prompts._JAVIS_WORKFLOW
 
     @pytest.mark.asyncio
     async def test_reset_todo_writes_a_fresh_template(self):

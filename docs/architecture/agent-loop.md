@@ -25,7 +25,7 @@
 
 ## Turn records: the backup behind cross-turn compression (2026-11-04)
 
-A follow-up turn's history keeps only questions and final answers (`buildHistory`), which is the harshest compression there is. The process was not lost, it was unreachable: `messages.segments` holds every step, including rounds a compaction folded (one turn: 57 rounds folded, all 137 calls in its segments).
+A follow-up turn's history keeps only questions and final answers (`common._server_history`, rebuilt from the rows), which is the harshest compression there is. The process was not lost, it was unreachable: `messages.segments` holds every step, including rounds a compaction folded (one turn: 57 rounds folded, all 137 calls in its segments).
 
 `agent/turn_records.py` renders them on a follow-up turn to `/tmp/dra_history/turn-<N>.txt`, one per turn, and one fixed paragraph in the history section of the prompt names the path. `AgentLoop._install_turn_records` runs in `prepare()`.
 - **Outside `/home/user`**, so never in a snapshot and no bigger restores. The database stays the one source, which is also why conversations from before this existed get it at once, and why a failed snapshot restore does not lose it.

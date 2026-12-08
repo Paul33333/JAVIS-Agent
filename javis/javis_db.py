@@ -541,7 +541,8 @@ async def delete_watch(watch_id: str) -> None:
 # ── tasks (dra-task, javis_tasks.py) ─────────────────────────────────────
 
 TASK_COLUMNS = ("id, owner, conversation_id, title, brief, project_id, full_access, status, summary, "
-                "files, error, created_at, started_at, finished_at, seen_at, pending_message, pending_access, retries")
+                "files, error, created_at, started_at, finished_at, seen_at, pending_message, pending_access, retries, "
+                "model_name, reasoning_effort")
 TASK_LIVE = ("queued", "running")
 
 
@@ -558,12 +559,14 @@ def _task_row(row) -> Dict[str, Any]:
 
 
 async def create_task(task_id: str, owner: str, title: str, brief: str,
-                      project_id: Optional[str], full_access: bool) -> Dict[str, Any]:
+                      project_id: Optional[str], full_access: bool,
+                      model_name: Optional[str] = None, reasoning_effort: Optional[str] = None) -> Dict[str, Any]:
     async with _connect() as db:
         await db.execute(
-            "INSERT INTO javis_tasks (id, owner, title, brief, project_id, full_access, status, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)",
-            (task_id, owner, title, brief, project_id, int(bool(full_access)), _now()))
+            "INSERT INTO javis_tasks (id, owner, title, brief, project_id, full_access, status, created_at, "
+            "model_name, reasoning_effort) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)",
+            (task_id, owner, title, brief, project_id, int(bool(full_access)), _now(),
+             model_name, reasoning_effort))
         await db.commit()
     return await get_task(task_id)
 

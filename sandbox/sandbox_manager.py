@@ -1953,6 +1953,16 @@ class SharedSandboxContext:
             WorkspaceManager.get_todo_template(task_description),
         )
 
+    async def run_housekeeping(self, script: str, timeout: int = 60) -> str:
+        """A host-written maintenance command (the main line's sweep,
+        javis_workspace.py): its stdout, never raising on a non-zero exit."""
+        sbx = await self.ensure_sandbox()
+        try:
+            result = await asyncio.to_thread(sbx.commands.run, script, timeout=timeout)
+        except CommandExitException as e:
+            result = e
+        return getattr(result, "stdout", "") or ""
+
     async def restore_prior_files(self, prior_files: Dict[str, str],
                                   conversation_id: Optional[str] = None):
         if not prior_files or docker_sandbox.enabled():

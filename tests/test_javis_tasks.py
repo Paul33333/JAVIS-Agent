@@ -370,6 +370,39 @@ class TestLaunch:
             assert seen["memory"].auto_write is False and seen["memory"].actor == "javis_task"
 
     @pytest.mark.asyncio
+    async def test_a_task_runs_on_the_model_of_the_turn_that_started_it(self, tmp_db, monkeypatch):
+        from routers import research
+        o = await _owner()
+        main = await javis.mainline(o)
+        runs = []
+
+        def fake_stream(**kw):
+            runs.append((kw["model_name"], kw["reasoning_effort"]))
+
+            async def gen():
+                yield ""
+            return gen()
+        monkeypatch.setattr(research, "_stream_with_persistence", fake_stream)
+        monkeypatch.setattr(run_registry, "start_run", lambda *a, **k: _Run())
+        monkeypatch.setattr(javis_tasks, "_watch", _no_watch)
+        monkeypatch.setattr(config, "models_list", [config.model_name, "picked-model"])
+        monkeypatch.setattr(javis_tasks, "reasoning_efforts", lambda m: ("low", "high") if m == "picked-model" else ())
+        # The owner picked another model and depth for this typed turn.
+        code, _ = await javis.tool_call(main["id"], {"tool": "task", "action": "start", "title": "t",
+                                                     "brief": "b"}, {"model": "picked-model", "effort": "high"})
+        assert code == 0 and runs == [("picked-model", "high")]
+        (t,) = await javis_db.list_tasks(o)
+        # A model this deployment no longer offers: the default, at its default depth.
+        assert javis_tasks.task_model({**t, "model_name": "gone"}) == (config.model_name, None)
+        assert javis_tasks.task_model({**t, "reasoning_effort": "xhigh"}) == ("picked-model", None)
+        # An event turn's task (or one from before this column): the default model.
+        assert javis_tasks.task_model({**t, "model_name": None}) == (config.model_name, None)
+
+    def test_a_turn_hands_its_model_to_dra_task(self):
+        loop = al.AgentLoop(user_question="q", history=[], model_name=config.model_name, reasoning_effort="high")
+        assert loop._javis_turn == {"model": config.model_name, "effort": "high"}
+
+    @pytest.mark.asyncio
     async def test_deleted_conversation_cancels_a_queued_task(self, tmp_db, monkeypatch):
         o = await _owner()
         await javis_db.create_task("t0000001", o, "t", "b", None, True)

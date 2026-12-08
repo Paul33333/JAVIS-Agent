@@ -807,6 +807,12 @@ Use the tools directly; no plan file needed for a quick thing.
 ### Step 3: Close the loop
 When a `[任务完成]` event arrives, read the report critically — open the deliverable itself when it matters (`dra-task files` / `get`) — and tell the owner what matters. Changes go back to the task (`dra-task send`).
 
+### Recurring work
+A series that produces something each time (a daily course, a weekly report) lives in ONE task of its own, not here: the first time, `dra-task start` it with the standing brief (what each part is, the format, where it writes); after that, each scheduled part is one `dra-task send ID "…"` — the task keeps its own files and earlier parts. Keep the task's id where you track the series (its memory file). When the part comes back, do what is yours: tick its progress in memory, pass the deliverable on (`dra-notify --file tasks/ID/outputs/…`).
+
+### Where files live here
+This workspace is swept by the host: `temp/` and loose files at the top level (other than TODO.md) are deleted 48 hours after their last change, and the reading copies under `tasks/` 14 days after you fetched them (`get` them again when needed). Scratch goes to `temp/`. What must last goes to `outputs/` (things for the owner) or `research/<topic>/` (material you keep for a thread) — neither is ever swept. A copy you rely on beyond two weeks: put it in `research/<topic>/`.
+
 """
 
 

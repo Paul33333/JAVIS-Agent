@@ -3,7 +3,7 @@
  * `history` a turn sends.
  */
 import type { Message, Segment } from '../../types';
-import { TOOL_CALL_RE, TOOL_RESP_RE, THINK_RE, stripMarkers } from '../../types';
+import { TOOL_CALL_RE, TOOL_RESP_RE, THINK_RE } from '../../types';
 
 /** Legacy: used only for loading old DB messages without segments JSON. */
 interface ContentMatch {
@@ -74,23 +74,4 @@ export function parseContentIntoInitialSegments(content: string): Segment[] {
   }
 
   return segments;
-}
-
-/**
- * The `history` sent with a turn: user questions + assistant final answers.
- * Failed turns (`error`) are skipped — they never snapshot their workspace,
- * so their narration points at files the next turn will not have, and their
- * `content` is only an intermediate narration, not an answer.
- */
-export function buildHistory(messages: Message[]): { role: string; content: string }[] {
-  const history: { role: string; content: string }[] = [];
-  for (const m of messages) {
-    if (m.role === 'user') {
-      history.push({ role: 'user', content: m.content });
-    } else if (m.role === 'assistant' && !m.error) {
-      const cleaned = stripMarkers(m.content);
-      if (cleaned) history.push({ role: 'assistant', content: cleaned });
-    }
-  }
-  return history;
 }

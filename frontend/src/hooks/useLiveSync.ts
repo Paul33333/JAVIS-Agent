@@ -48,7 +48,8 @@ function refreshConversations(then?: () => void) {
 }
 
 /** A run is going in the conversation on screen and this tab is not
-    following it: reload, which re-attaches (switchConversation → resumeRun).
+    following it: bring it up to date, which re-attaches (refreshConversation
+    → resumeRun).
     Waits out a load in progress first — that load may attach by itself, or
     may have read the conversation just before the run started. */
 async function followRun(convId: string, stillRunning: () => boolean) {
@@ -57,7 +58,7 @@ async function followRun(convId: string, stillRunning: () => boolean) {
   const st = useChatStore.getState();
   if (st.currentConversationId !== convId || st.isStreaming || st.isRecovering) return;
   if (!stillRunning()) return;
-  st.switchConversation(convId, { force: true });
+  void st.refreshConversation(convId);
 }
 
 export function useLiveSync() {

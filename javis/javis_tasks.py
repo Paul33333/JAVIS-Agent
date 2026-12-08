@@ -31,7 +31,7 @@ from agent import turn_checkpoints, turn_records
 from agent.steering import JAVIS_SENDER
 from core import db, run_registry, user_events
 from core.auth import is_user_disabled
-from core.config import config, is_upload_path, logger, redact_secrets
+from core.config import config, is_upload_path, logger, reasoning_efforts, redact_secrets
 from javis import javis_db, javis_handover
 
 _lock = asyncio.Lock()
@@ -58,10 +58,12 @@ def _publish(owner: str) -> None:
 
 # ── the tool (host side of `dra-task`, called from javis.tool_call) ───────
 
-async def tool(owner: str, mainline_id: str, m: Dict[str, Any]) -> Tuple[int, str]:
+async def tool(owner: str, mainline_id: str, m: Dict[str, Any],
+               turn: Optional[Dict[str, Any]] = None) -> Tuple[int, str]:
+    """`turn`: the calling main-line turn's state (javis.tool_call)."""
     action = m.get("action")
     if action == "start":
-        return await _start(owner, mainline_id, m)
+        return await _start(owner, mainline_id, m, turn or {})
     if action == "list":
         return 0, await _list_text(owner)
     if action == "result":
@@ -94,7 +96,8 @@ async def _project_by_name(owner: str, name: str) -> Tuple[Optional[str], Option
     return None, f"no project named 「{name}」. The owner's projects: {names}"
 
 
-async def _start(owner: str, mainline_id: str, m: Dict[str, Any]) -> Tuple[int, str]:
+async def _start(owner: str, mainline_id: str, m: Dict[str, Any],
+                 turn: Dict[str, Any]) -> Tuple[int, str]:
     title = " ".join(str(m.get("title") or "").split())[:config.javis_task_title_max_chars]
     brief = str(m.get("brief") or "").strip()
     if not title:
@@ -128,7 +131,10 @@ async def _start(owner: str, mainline_id: str, m: Dict[str, Any]) -> Tuple[int, 
         if stage:
             await asyncio.to_thread(javis_handover.commit, stage, conv["id"])
         async with _lock:      # a kick never sees the row without its conversation
-            await javis_db.create_task(task_id, owner, title, text, project_id, full_access)
+            # The task runs on the model of the turn that started it: the
+            # owner's pick in a typed turn, the default in an event turn.
+            await javis_db.create_task(task_id, owner, title, text, project_id, full_access,
+                                       model_name=turn.get("model"), reasoning_effort=turn.get("effort"))
             await javis_db.update_task(task_id, conversation_id=conv["id"])
     except BaseException:
         if stage:
@@ -797,6 +803,17 @@ async def kick(owner: str) -> None:
                 await _finish(task, "failed", error=f"could not start: {redact_secrets(str(e))[:300]}")
 
 
+def task_model(task: Dict[str, Any]) -> Tuple[str, Optional[str]]:
+    """(model, thinking depth) every round of `task` runs on: those of the
+    main-line turn that started it, as long as this deployment still offers
+    them; otherwise the default model / that model's default depth."""
+    model = task.get("model_name")
+    if model not in config.models_list:
+        return config.model_name, None
+    effort = task.get("reasoning_effort")
+    return model, effort if effort in reasoning_efforts(model) else None
+
+
 async def _launch(task: Dict[str, Any], message: Optional[str] = None,
                   full_access: Optional[bool] = None) -> None:
     """Start the task's run in its conversation. Mirrors
@@ -805,6 +822,7 @@ async def _launch(task: Dict[str, Any], message: Optional[str] = None,
     `message`: a later round (`dra-task send`) — the conversation's history
     rides along and the message is the new question."""
     from features import mcp_connectors as mcp_mod, memory as memory_mod, skills as skills_mod
+    from routers.common import _server_history
 
     # Lazy: the routers import javis, which imports this module.
     from routers.projects import _project_context
@@ -817,7 +835,6 @@ async def _launch(task: Dict[str, Any], message: Optional[str] = None,
         _system_prompt_for,
         _workspace_refresher,
     )
-    from routers.tasks import _server_history
 
     owner = task["owner"]
     conv = await db.get_conversation(task["conversation_id"]) if task.get("conversation_id") else None
@@ -838,7 +855,7 @@ async def _launch(task: Dict[str, Any], message: Optional[str] = None,
     history: List[dict] = []
     prior_files = None
     if message is not None:
-        rows = await db.get_messages(conv_id)
+        rows = await db.get_history_rows(conv_id)
         history, prior_files = _server_history(rows, config.scheduled_history_max_chars)
     user = await db.get_user_by_id(owner)
     prompt_args = dict(
@@ -860,13 +877,14 @@ async def _launch(task: Dict[str, Any], message: Optional[str] = None,
     # a task started by an event turn may be steered by web content.
     desktop_restore_key = await _desktop_restore_key(conv_id, attended=access)
 
+    model_name, reasoning_effort = task_model(task)
     question = (message if message is not None else
                 f"{JAVIS_SENDER['typed' if task['full_access'] else 'event']}\n{task['brief']}")
     await turn_checkpoints.settle_conversation(conv_id)     # a stopped turn still unwinding
     await db.add_message(conv_id, "user", question, source="javis_task")
     await db.touch_conversation(conv_id)
     stream = _stream_with_persistence(
-        user_question=question, model_name=config.model_name,
+        user_question=question, model_name=model_name, reasoning_effort=reasoning_effort,
         history=history, file_name=None, prior_files=prior_files,
         conversation_id=conv_id, restore_snapshot_key=restore_key,
         restore_overlay=restore_overlay,

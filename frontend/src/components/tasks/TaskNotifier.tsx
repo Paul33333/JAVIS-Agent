@@ -151,7 +151,7 @@ export default function TaskNotifier() {
       const stale = started.some(onCur) || fresh.some(r => onCur(r) && !followed.current.has(r.id));
       if (cur && !following && stale && !live) {
         inbox.running.filter(onCur).forEach(r => followed.current.add(r.id));
-        chat.switchConversation(cur, { force: true });
+        void chat.refreshConversation(cur);
       }
       // Already looking at it — no need to announce it.
       announceRef.current(fresh

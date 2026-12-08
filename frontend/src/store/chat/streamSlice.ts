@@ -6,7 +6,6 @@ import type { Message, ModelInfo, ModelInfoResponse, SandboxBackend, Segment, Wo
 import { parseTokenUsage } from '../../types';
 import { composerKey, saveDraftNow } from './composerDrafts';
 import { adoptDraft } from './conversationsSlice';
-import { buildHistory } from './messageUtils';
 import { TURN_CLEARED, apiHeaders, generateId, handleAuthFailure, sleep } from './shared';
 import { readSSE } from './sse';
 
@@ -73,7 +72,9 @@ export interface StreamSlice {
   loadModelInfo: () => Promise<void>;
   setPendingFiles: (files: File[]) => void;
   setPendingSkills: (names: string[]) => void;
-  startStream: (question: string, history: { role: string; content: string }[], model: string,
+  /** The history and the earlier turns' files are the server's to rebuild
+      (`server_history`): the page holds only the turns on screen. */
+  startStream: (question: string, model: string,
                 opts?: { retry?: boolean; replace?: TurnReplace }) => Promise<void>;
   /** Send `content` in place of the last turn (编辑 on its question). False,
       sending nothing, when `edit` is not about the last turn any more. */
@@ -153,10 +154,10 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
     set({ pendingSkills: names });
   },
 
-  startStream: async (question, history, model, opts) => {
+  startStream: async (question, model, opts) => {
     const controller = new AbortController();
     get().stopRecovery(); // Cancel any active recovery before new stream
-    const { pendingFiles, files: priorFiles, currentConversationId } = get();
+    const { pendingFiles, currentConversationId } = get();
     const isRetry = !!opts?.retry;
     const replace = isRetry ? get().lastReplace : opts?.replace ?? null;
     // The turn's skills live on its user message (addUserMessage / the DB
@@ -296,7 +297,7 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
 
     const payload: Record<string, unknown> = {
       user_question: question,
-      history,
+      server_history: true,
       stream: true,
       conversation_id: conversationId,
     };
@@ -306,7 +307,6 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
     if (file_name) payload.file_name = file_name;
     if (file_urls) payload.file_urls = file_urls;
     if (skills?.length) payload.skills = skills;
-    if (Object.keys(priorFiles).length > 0) payload.prior_files = priorFiles;
     // The user message from the failed attempt is already persisted — tell the
     // backend not to insert it again.
     if (isRetry) payload.retry = true;
@@ -441,7 +441,8 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
       }
 
       try {
-        const res = await fetch(`/api/conversations/${convId}`, { headers: apiHeaders() });
+        // The last turn is all it reads.
+        const res = await fetch(`/api/conversations/${convId}?turns=1`, { headers: apiHeaders() });
         if (!res.ok) return;
 
         const data = await res.json();
@@ -644,10 +645,9 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
     }
     if (userIdx === -1 || msgs[userIdx].id !== edit.messageId || get().isStreaming) return false;
     const failed = !msgs.slice(userIdx + 1).some(m => m.role === 'assistant' && !m.error);
-    const history = buildHistory(msgs.slice(0, userIdx));
     set({ messages: msgs.slice(0, userIdx) });
     get().addUserMessage(content, edit.keepFiles);
-    void get().startStream(content, history, model, {
+    void get().startStream(content, model, {
       replace: { original: edit.original, keepFiles: Object.keys(edit.keepFiles), failed },
     });
     return true;
@@ -665,11 +665,8 @@ export const createStreamSlice: StateCreator<ChatState, [], [], StreamSlice> = (
     if (userIdx === -1) return;
     const question = msgs[userIdx].content;
 
-    // Same history construction as ChatPage.handleSend, up to the retried turn.
-    const history = buildHistory(msgs.slice(0, userIdx));
-
     // Drop the failed assistant message(s); keep the user message.
     set({ messages: msgs.slice(0, userIdx + 1) });
-    await get().startStream(question, history, state.selectedModel, { retry: true });
+    await get().startStream(question, state.selectedModel, { retry: true });
   },
 });
